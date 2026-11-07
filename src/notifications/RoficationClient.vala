@@ -8,7 +8,7 @@ namespace Ilia {
         COUNT
     }
 
-    public class NotificationDesc {
+    public class NotificationDesc : GLib.Object {
         // 0 when the daemon sent no usable id, see read_id()
         public int64 id { get; private set; }
         public string summary { get; private set; }

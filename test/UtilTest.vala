@@ -628,6 +628,16 @@ public void test_app_row_markup() {
     assert (text == "R&D <beta>");
 }
 
+// The history keeps the newest launches: once it is full, the oldest one goes
+public void test_append_launch_history() {
+    assert (string.joinv(",", Ilia.append_launch_history(null, "a.desktop", 3)) == "a.desktop");
+    assert (string.joinv(",", Ilia.append_launch_history({ "a", "b" }, "c", 3)) == "a,b,c");
+    assert (string.joinv(",", Ilia.append_launch_history({ "a", "b", "c" }, "d", 3)) == "b,c,d");
+
+    // A stored history longer than the limit is cut to the newest launches (before, it kept its length)
+    assert (string.joinv(",", Ilia.append_launch_history({ "a", "b", "c", "d" }, "e", 2)) == "d,e");
+}
+
 public int main (string[] args) {
     Test.init (ref args);
 
@@ -656,6 +666,7 @@ public int main (string[] args) {
     Test.add_func ("/test_data_dir_label", test_data_dir_label);
     Test.add_func ("/test_apps_needing_origin", test_apps_needing_origin);
     Test.add_func ("/test_app_row_markup", test_app_row_markup);
+    Test.add_func ("/test_append_launch_history", test_append_launch_history);
 
     return Test.run ();
 }

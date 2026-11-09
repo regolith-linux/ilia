@@ -39,6 +39,10 @@ On a system with two GPUs, apps whose desktop file sets `PrefersNonDefaultGPU=tr
 Shift+Enter or Shift+click does the opposite: it starts other apps on that GPU, and apps that prefer it on the default one.
 ilia asks [switcheroo-control](https://gitlab.freedesktop.org/hadess/switcheroo-control) on the system bus which GPUs there are and which environment variables (such as `DRI_PRIME`) select them. Without switcheroo-control, apps start as usual.
 
+Additional actions that a desktop app file declares, such as "New Window" or "New Private Window", are listed as `App: Action` once the filter text names the action, for example `firefox private`.
+They rank with the applications by their text, `App: Action`, and each action has its own launch count.
+They start like the app itself: in their own systemd scope, or over D-Bus for apps with `DBusActivatable=true`.
+
 ### System Commands
 
 The `terminal` page runs the selected command, or the command line typed in the filter box, in a terminal. Shift+Enter keeps the terminal open once the command ends, so its output stays on screen. With `-q` the command runs without a terminal.
@@ -73,7 +77,7 @@ Ilia supports the following configuration via gsettings under the namespace `org
 - icon-size: size of icons in pixels or 0 to disable icons
 - fuzzy-matching: also show rows whose main text holds the typed letters in order, with other letters between them (off by default); such rows are listed after the other matches
 - match-fields: the fields of an application, besides its name, that the filter looks in: any of `generic-name`, `keywords` and `comment` (all three by default)
-- hidden-apps: desktop file ids of applications never listed on the Applications page; `*` and `?` work as wildcards. Ctrl+Delete on the Applications page adds the highlighted application
+- hidden-apps: desktop file ids of applications never listed on the Applications page; `*` and `?` work as wildcards. `<desktop file id>#<action id>` leaves out one action of an application. Ctrl+Delete on the Applications page adds the highlighted application or action
 
 When text is typed on the Applications page, the best name matches come first: the name equal to the text, then names starting with it, names with a word starting with each typed word, names containing each word, then matches through the generic name, and then through keywords or the comment. Within each group, more frequently launched applications come first. On every page, matching ignores case and accents: `cafe` finds `Café` and `strasse` finds `Straße`.
 

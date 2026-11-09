@@ -10,6 +10,7 @@ Source0:        %{name}-%{version}.tar.gz
 BuildRequires:  make
 BuildRequires:  meson
 BuildRequires:  gcc
+BuildRequires:  gcc-c++
 BuildRequires:  xorg-x11-server-Xvfb
 BuildRequires:  xorg-x11-xauth
 BuildRequires:  gettext
@@ -18,6 +19,7 @@ BuildRequires:  pkgconfig(gee-0.8)
 BuildRequires:  pkgconfig(glib-2.0)
 BuildRequires:  pkgconfig(gtk+-3.0)
 BuildRequires:  pkgconfig(jsonrpc-glib-1.0)
+BuildRequires:  pkgconfig(libqalculate)
 BuildRequires:  pkgconfig(gtk-layer-shell-0)
 BuildRequires:  gobject-introspection-devel
 BuildRequires:  pkgconfig(xtst)
@@ -35,7 +37,7 @@ and keybindings via a simple filterable menu.
 
 %build
 %set_build_flags
-%make_build -f fedora/Makefile build MESON_FLAGS="--buildtype=plain"
+%make_build -f fedora/Makefile build MESON_FLAGS="--buildtype=plain -Dcalculator=enabled"
 
 %check
 make -f fedora/Makefile check

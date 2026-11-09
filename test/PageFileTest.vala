@@ -51,7 +51,7 @@ void test_ids() {
     assert (!Ilia.PageFile.is_valid_id("hosts.old"));
     assert (!Ilia.PageFile.is_valid_id("café"));
 
-    foreach (unowned string id in new string[] { "apps", "terminal", "notifications", "keybindings", "textlist", "windows", "tracker" }) {
+    foreach (unowned string id in new string[] { "apps", "terminal", "notifications", "keybindings", "textlist", "windows", "tracker", "calculator" }) {
         assert (Ilia.PageFile.is_builtin_page(id));
         assert (Ilia.PageFile.is_builtin_page(id.ascii_up()));
     }

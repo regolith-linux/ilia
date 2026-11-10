@@ -700,6 +700,22 @@ namespace Ilia {
     }
 
     /**
+     * A program and its arguments, started in its own systemd scope when systemd-run is available
+     *
+     * @param id Names the scope, see systemd_scope_unit_name()
+     * @param argv The program and its arguments; the program may start with '-'
+     */
+    public static string[] get_scope_argv(string id, string[] argv) {
+        if (GLib.Environment.find_program_in_path("systemd-run") == null)
+            return argv;
+
+        string[] scope_argv = { "systemd-run", "--user", "--scope", "--unit", systemd_scope_unit_name(id), "--" };
+        foreach (unowned string arg in argv)
+            scope_argv += arg;
+        return scope_argv;
+    }
+
+    /**
      * The launch history with one more launch: the newest max_len launches, ending with key
      */
     public static string[] append_launch_history(string[] ? history, string key, int max_len) {

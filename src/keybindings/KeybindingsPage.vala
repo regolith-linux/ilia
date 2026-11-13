@@ -263,26 +263,6 @@ namespace Ilia {
         }
 
         /**
-         * The resources sway-regolith reads set_from_resource values from: the trawl
-         * service on the session bus. Empty when trawl is not running, in which case
-         * sway uses each set_from_resource default too.
-         */
-        private async HashTable<string, string> read_trawl_resources() {
-            try {
-                var bus = yield Bus.get(BusType.SESSION);
-                var reply = yield bus.call(
-                    TRAWL_BUS_NAME, TRAWL_OBJECT_PATH,
-                    "org.freedesktop.DBus.Properties", "Get",
-                    new Variant("(ss)", TRAWL_INTERFACE, "Resources"),
-                    new VariantType("(v)"), DBusCallFlags.NO_AUTO_START, 1000, null);
-                return trawl_resources_from_reply(reply);
-            } catch (GLib.Error err) {
-                debug("No trawl resources: %s", err.message);
-            }
-            return new HashTable<string, string> (str_hash, str_equal);
-        }
-
-        /**
          * The key text of a row: the one its comment gives while the row binds the keys it
          * has with no resource set, or binds none at all; otherwise the keys it binds.
          */

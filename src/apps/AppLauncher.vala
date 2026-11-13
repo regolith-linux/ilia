@@ -194,6 +194,10 @@ namespace Ilia {
          * org.freedesktop.Application interface, as the Desktop Entry Specification describes
          */
         private async void activate_app(DesktopAppInfo app_info, string bus_name, int timeout_ms) {
+            // Keep running until the app answers, also once the window has closed on losing the
+            // focus, as it does when the launch has switched the workspace
+            var application = GLib.Application.get_default();
+            application.hold();
             try {
                 var bus = yield Bus.get(BusType.SESSION);
 
@@ -218,6 +222,7 @@ namespace Ilia {
                 stderr.printf("Failed to activate %s: %s\n", app_info.get_name(), e.message);
             }
             session_controller.quit();
+            application.release();
         }
 
         /*
@@ -231,7 +236,10 @@ namespace Ilia {
             if (launching)
                 return;
             launching = true;
+            start_action(app_info, action);
+        }
 
+        private void start_action(DesktopAppInfo app_info, DesktopAction action) {
             string ? bus_name = get_dbus_activation_name(app_info);
             if (bus_name != null) {
                 activate_action.begin(app_info, action, bus_name);
@@ -258,11 +266,71 @@ namespace Ilia {
             session_controller.quit();
         }
 
+        /**
+         * Launch a desktop app, or one of its actions, on the next free workspace, unless an
+         * app or action was started already, then close
+         *
+         * The window manager wm_name switches to the workspace with the lowest number that no
+         * workspace has, which the switch creates, named by its wm.workspace.NN.name resource:
+         * under sway the resources trawl serves, elsewhere those of the X resource database of
+         * display. The app then starts there as launch() or launch_action() starts it.
+         */
+        public void launch_on_new_workspace(DesktopAppInfo app_info, DesktopAction ? action, string wm_name, Gdk.Display display) {
+            if (launching)
+                return;
+            launching = true;
+            launch_on_new_workspace_async.begin(app_info, action, wm_name, display, get_monotonic_time());
+        }
+
+        private async void launch_on_new_workspace_async(DesktopAppInfo app_info, DesktopAction ? action, string wm_name, Gdk.Display display, int64 pressed_at) {
+            // Choose the GPU as Enter does, before the switch takes the focus from the window;
+            // as with Enter, actions start without the variables
+            string[] ? environment = null;
+            bool can_take_variables = get_dbus_activation_name(app_info) == null || has_desktop_exec(app_info);
+            if (action == null && prefers_non_default_gpu(app_info) && can_take_variables) {
+                bool known = yield gpus.wait(pressed_at + GPU_INFO_TIMEOUT_MS * 1000);
+                if (known && gpus.other_gpu_env().length > 0)
+                    environment = gpus.other_gpu_env();
+            }
+            int waited_ms = (int) ((get_monotonic_time() - pressed_at) / 1000);
+
+            // Read first: no other window manager request may come between finding the free
+            // number and switching to it
+            HashTable<string, string> ? trawl_resources = null;
+            if (wm_name == "sway")
+                trawl_resources = yield read_trawl_resources();
+
+            try {
+                var ipc = new IPCClient(wm_name);
+                int[] taken = {};
+                foreach (var workspace in ipc.getWorkspaces())
+                    taken += workspace.num;
+                int number = next_free_workspace_number(taken);
+
+                string resource = workspace_name_resource(number);
+                string ? name = trawl_resources != null ? trawl_resources.get(resource) : read_x_resource(display, resource);
+                if (name == null || name == "")
+                    name = number.to_string();
+
+                // The window manager answers once it has switched, so the app opens there
+                ipc.runCommand("workspace number " + quote_workspace_name(name, wm_name));
+            } catch (GLib.Error e) {
+                stderr.printf("Failed to switch to a new workspace: %s\n", e.message);
+            }
+            if (action != null)
+                start_action(app_info, action);
+            else
+                start_app(app_info, environment, int.max(ACTIVATE_TIMEOUT_MS - waited_ms, 1));
+        }
+
         /*
          * Start an action of a DBusActivatable app with ActivateAction on its
          * org.freedesktop.Application interface, as the Desktop Entry Specification describes
          */
         private async void activate_action(DesktopAppInfo app_info, DesktopAction action, string bus_name) {
+            // Keep running until the app answers, as activate_app() does
+            var application = GLib.Application.get_default();
+            application.hold();
             try {
                 var bus = yield Bus.get(BusType.SESSION);
 
@@ -288,6 +356,7 @@ namespace Ilia {
                 stderr.printf("Failed to activate %s: %s\n", action.name, e.message);
             }
             session_controller.quit();
+            application.release();
         }
     }
 }

@@ -3,7 +3,7 @@ using Gtk;
 namespace Ilia {
     class DesktopAppPage : DialogPage, GLib.Object {
         private static GLib.Timer app_timer;
-        private const int ITEM_VIEW_COLUMNS = 7;
+        private const int ITEM_VIEW_COLUMNS = 8;
         private const int ITEM_VIEW_COLUMN_ICON = 0;
         private const int ITEM_VIEW_COLUMN_NAME = 1;
         private const int ITEM_VIEW_COLUMN_MATCH = 2;
@@ -23,6 +23,10 @@ namespace Ilia {
         private GLib.Icon action_icon = desktop_action_icon();
         // Set while sync_expanded_rows() opens and closes rows
         private bool syncing_rows = false;
+        // The favourite marker of the row of a pinned app; empty for other rows
+        private const int ITEM_VIEW_COLUMN_FAVORITE = 7;
+        // The text of the favourite column in the row of a favourite
+        private const string FAVORITE_MARKER = "★";
 
         // Number of past launches to store (to determine sort rank)
         private const uint HISTORY_MAX_LEN = 32;
@@ -76,6 +80,12 @@ namespace Ilia {
         // The fields of an app that filtering uses: the name and those in match-fields
         private AppField match_fields;
 
+        // The place of each favourite in favorite-apps
+        private HashTable<string, int> favorite_ranks;
+
+        // The window manager, which a launch on a new workspace asks to switch
+        private string wm_name;
+
         // The filter text the rows were last ranked for, and its words; for a filter with a
         // colon, the words before the first colon, which the apps are ranked for
         private string ? ranked_text = null;
@@ -110,6 +120,9 @@ namespace Ilia {
 
         // The GPUs and the environment that starts a program on the other one
         private SwitcherooGpus gpus = new SwitcherooGpus();
+
+        // That Enter was Ctrl+Enter: launch on a new workspace
+        private bool new_workspace_when_loaded = false;
 
         public static void prefetch_apps() {
             if (prefetch_started) return;
@@ -188,6 +201,10 @@ namespace Ilia {
             keybindings.set("ctrl+delete", "Hide Application");
             keybindings.set("right", "Show Actions");
             keybindings.set("left", "Hide Actions");
+            keybindings.set("ctrl+f", "Add or Remove Favorite");
+            keybindings.set("alt+up", "Move Favorite Up");
+            keybindings.set("alt+down", "Move Favorite Down");
+            keybindings.set("ctrl+enter", "Launch on a New Workspace");
 
             return keybindings;
         }
@@ -200,6 +217,7 @@ namespace Ilia {
             this.settings = settings;
             this.entry = entry;
             this.session_controller = sessionController;
+            this.wm_name = wm_name;
 
             launch_history = settings.get_strv("app-launch-counts");
             launch_counts = load_launch_counts(launch_history);
@@ -207,9 +225,12 @@ namespace Ilia {
             fuzzy_matching = settings.get_boolean("fuzzy-matching");
             hidden_apps = settings.get_strv("hidden-apps");
             match_fields = AppField.NAME | AppField.from_names(settings.get_strv("match-fields"));
+            favorite_ranks = rank_favorites(settings.get_strv("favorite-apps"));
+            // Changes by other programs, and the page's own: its keys only write the setting
+            settings.changed["favorite-apps"].connect(on_favorites_changed);
 
             model = new Gtk.TreeStore(ITEM_VIEW_COLUMNS, typeof (Gdk.Pixbuf), typeof (string), typeof (AppMatch), typeof (DesktopAppInfo),
-                                      typeof (string), typeof (string), typeof (DesktopAction));
+                                      typeof (string), typeof (string), typeof (DesktopAction), typeof (string));
 
             filter = new Gtk.TreeModelFilter(model, null);
             filter.set_visible_func(filter_func);
@@ -238,7 +259,9 @@ namespace Ilia {
             refilter();
             set_selection();
             apps_loaded = true;
-            if (activate_when_loaded)
+            if (activate_when_loaded && new_workspace_when_loaded)
+                launch_selected_on_new_workspace();
+            else if (activate_when_loaded)
                 activate_highlighted(activate_shifted_when_loaded);
 
             // Load app icons once the list is on screen. The model must only be
@@ -253,6 +276,16 @@ namespace Ilia {
         }
 
         public bool key_event(Gdk.EventKey key) {
+            if (is_enter_key(key.keyval) && only_control(key)) {
+                // Taken here, or the list would launch the app as for Enter
+                if (apps_loaded) {
+                    launch_selected_on_new_workspace();
+                } else {
+                    activate_when_loaded = true;
+                    new_workspace_when_loaded = true;
+                }
+                return true;
+            }
             if (is_enter_key(key.keyval) && (!apps_loaded || only_shift(key.state))) {
                 // Shift+Enter launches the highlighted app on the other GPU
                 activate_highlighted(only_shift(key.state));
@@ -263,11 +296,158 @@ namespace Ilia {
                 hide_selected_app();
                 return true;
             }
+            if (is_favorite_key(key)) {
+                toggle_selected_favorite();
+                return true;
+            }
+            if ((key.keyval == Gdk.Key.Up || key.keyval == Gdk.Key.Down) && only_alt(key)) {
+                // Taken even when the favourite cannot move, so that the selection does not move instead
+                move_selected_favorite(key.keyval == Gdk.Key.Up);
+                return true;
+            }
             if (key.keyval == Gdk.Key.Right)
                 return on_right_key();
             if (key.keyval == Gdk.Key.Left)
                 return on_left_key();
             return handle_emacs_vim_nav(item_view, path, key);
+        }
+
+        // Ctrl+f is ilia's on this page, also when i3 binds it
+        public bool owns_key(Gdk.EventKey key) {
+            return is_favorite_key(key);
+        }
+
+        // Ctrl+f, which pins or unpins the highlighted app
+        private static bool is_favorite_key(Gdk.EventKey key) {
+            return (key.keyval == Gdk.Key.f || key.keyval == Gdk.Key.F) && only_control(key);
+        }
+
+        // Control held, without Alt or Super
+        private static bool only_control(Gdk.EventKey key) {
+            return (key.state & Gdk.ModifierType.CONTROL_MASK) != 0
+                   && (key.state & (Gdk.ModifierType.MOD1_MASK | Gdk.ModifierType.SUPER_MASK)) == 0;
+        }
+
+        // Alt held, without Control or Super
+        private static bool only_alt(Gdk.EventKey key) {
+            return (key.state & Gdk.ModifierType.MOD1_MASK) != 0
+                   && (key.state & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.SUPER_MASK)) == 0;
+        }
+
+        // The AppMatch of the highlighted row, or null when no row is highlighted
+        private AppMatch ? selected_match() {
+            Gtk.TreeModel selected_model;
+            Gtk.TreeIter selected;
+            if (!item_view.get_selection().get_selected(out selected_model, out selected))
+                return null;
+
+            AppMatch match;
+            filter.@get(selected, ITEM_VIEW_COLUMN_MATCH, out match);
+            return match;
+        }
+
+        // The desktop id of the highlighted app, or null when no row or an action row is highlighted
+        private string ? selected_app_id() {
+            AppMatch ? match = selected_match();
+            return match != null && !match.is_action ? match.id : null;
+        }
+
+        /**
+         * Pin the highlighted app, or unpin it when it is a favourite. The favourites are read
+         * as they are stored now, so changes other programs made since the page opened are kept.
+         * Favourites are apps: nothing happens on an action row.
+         */
+        private void toggle_selected_favorite() {
+            string ? id = selected_app_id();
+            if (id == null)
+                return;
+
+            settings.set_strv("favorite-apps", toggle_favorite(settings.get_strv("favorite-apps"), id));
+            GLib.Settings.sync();
+        }
+
+        /**
+         * Move the highlighted favourite before the favourite shown above it, or after the one
+         * shown below it, as stored now. Nothing moves while the filter holds words, which may
+         * leave out favourites between the two; nor when the highlighted app is no favourite, or
+         * no favourite is shown on that side of it.
+         */
+        private void move_selected_favorite(bool up) {
+            Gtk.TreeModel selected_model;
+            Gtk.TreeIter selected;
+            if (!item_view.get_selection().get_selected(out selected_model, out selected) || ranked_words.length > 0)
+                return;
+
+            // Without words the favourites come first, so the neighbouring favourite is the neighbouring row
+            Gtk.TreeIter neighbor = selected;
+            if (!(up ? filter.iter_previous(ref neighbor) : filter.iter_next(ref neighbor)))
+                return;
+            AppMatch match;
+            filter.@get(selected, ITEM_VIEW_COLUMN_MATCH, out match);
+            AppMatch neighbor_match;
+            filter.@get(neighbor, ITEM_VIEW_COLUMN_MATCH, out neighbor_match);
+            if (!favorite_ranks.contains(match.id) || !favorite_ranks.contains(neighbor_match.id))
+                return;
+
+            settings.set_strv("favorite-apps", move_favorite(settings.get_strv("favorite-apps"), match.id, neighbor_match.id, up));
+            GLib.Settings.sync();
+        }
+
+        /**
+         * Mark and order the rows for favorite-apps as it is now, whoever changed it. The
+         * highlighted app, or action, stays highlighted. Only app rows are marked.
+         */
+        private void on_favorites_changed() {
+            favorite_ranks = rank_favorites(settings.get_strv("favorite-apps"));
+            // Rows read later are marked as they are added
+            if (!apps_loaded)
+                return;
+
+            AppMatch ? selected = selected_match();
+            // A changed row of a sorted store moves at once: leave the rows in place until all are marked
+            model.set_sort_column_id(Gtk.SortColumn.UNSORTED, SortType.ASCENDING);
+            Gtk.TreeIter row_iter;
+            for (bool next = model.get_iter_first(out row_iter); next; next = model.iter_next(ref row_iter)) {
+                AppMatch match;
+                model.@get(row_iter, ITEM_VIEW_COLUMN_MATCH, out match);
+                model.set(row_iter, ITEM_VIEW_COLUMN_FAVORITE, favorite_marker(match.id));
+            }
+            model.set_sort_column_id(ITEM_VIEW_COLUMN_NAME, SortType.ASCENDING);
+
+            if (selected != null)
+                select_match(selected);
+        }
+
+        // The text of the favourite column for an app
+        private string favorite_marker(string id) {
+            return favorite_ranks.contains(id) ? FAVORITE_MARKER : "";
+        }
+
+        // Highlight the row of an app or action, if it is shown
+        private void select_match(AppMatch target) {
+            Gtk.TreeIter app_row;
+            for (bool next = filter.get_iter_first(out app_row); next; next = filter.iter_next(ref app_row)) {
+                AppMatch match;
+                filter.@get(app_row, ITEM_VIEW_COLUMN_MATCH, out match);
+                if (match == target) {
+                    select_row(filter.get_path(app_row));
+                    return;
+                }
+                if (target.app != match)
+                    continue;
+                // An action is shown only while its app is open
+                Gtk.TreeIter action_row;
+                for (bool more = filter.iter_children(out action_row, app_row); more; more = filter.iter_next(ref action_row)) {
+                    filter.@get(action_row, ITEM_VIEW_COLUMN_MATCH, out match);
+                    var action_path = filter.get_path(action_row);
+                    if (match == target && item_view.is_row_expanded(filter.get_path(app_row))) {
+                        select_row(action_path);
+                        return;
+                    }
+                }
+                select_row(filter.get_path(app_row));
+                return;
+            }
         }
 
         /**
@@ -590,6 +770,7 @@ namespace Ilia {
             // Its cell is the one assistive technology reports as expandable and expanded
             item_view.set_expander_column(name_column);
             item_view.set_tooltip_column(ITEM_VIEW_COLUMN_TOOLTIP);
+            item_view.insert_column_with_attributes(-1, "Favorite", new CellRendererText(), "text", ITEM_VIEW_COLUMN_FAVORITE);
 
             var cue_renderer = new CellRendererText();
             // As wide whatever row is measured first
@@ -821,10 +1002,11 @@ namespace Ilia {
         /**
          * Sort function for the application list
          *
-         * With a filter, app rows go by the tiers of compare_app_matches(), an app that the
-         * filter lists actions of by the best of it and them; without one, by the testable
-         * compare_desktop_apps utility function. With a colon, the apps go in the order the
-         * words before it give them. The actions under an app keep the order of its entry.
+         * With a filter, app rows go by the tiers of compare_app_matches(), favourites first in
+         * each, an app that the filter lists actions of by the best of it and them; without one,
+         * favourites first and then the rest by the testable compare_desktop_apps utility
+         * function. With a colon, the apps go in the order the words before it give them. The
+         * actions under an app keep the order of its entry.
          */
         private int app_sort_func(TreeModel model, TreeIter a, TreeIter b) {
             rank_rows();
@@ -843,9 +1025,9 @@ namespace Ilia {
                     AppMatch match_a, match_b;
                     model.@get(a, ITEM_VIEW_COLUMN_MATCH, out match_a);
                     model.@get(b, ITEM_VIEW_COLUMN_MATCH, out match_b);
-                    return compare_app_matches(match_a, match_b, launch_counts);
+                    return compare_app_matches(match_a, match_b, launch_counts, favorite_ranks);
                 }
-                return compare_app_matches(group_match(a), group_match(b), launch_counts);
+                return compare_app_matches(group_match(a), group_match(b), launch_counts, favorite_ranks);
             }
 
             // Without words before a colon, the apps go in the order of the list without a filter
@@ -854,6 +1036,11 @@ namespace Ilia {
             DesktopAppInfo app_a, app_b;
             model.@get(a, ITEM_VIEW_COLUMN_APPINFO, out app_a);
             model.@get(b, ITEM_VIEW_COLUMN_APPINFO, out app_b);
+
+            int by_favorite = compare_favorites(app_a.get_id(), app_b.get_id(), favorite_ranks);
+            if (by_favorite != 0)
+                return by_favorite;
+
             return compare_desktop_apps(
                 app_a.get_name().down(),
                 app_b.get_name().down(),
@@ -1027,7 +1214,8 @@ namespace Ilia {
                 ITEM_VIEW_COLUMN_MARKUP, Markup.escape_text(name),
                 ITEM_VIEW_COLUMN_MATCH, match,
                 ITEM_VIEW_COLUMN_APPINFO, app_info,
-                ITEM_VIEW_COLUMN_ACTION, action
+                ITEM_VIEW_COLUMN_ACTION, action,
+                ITEM_VIEW_COLUMN_FAVORITE, action == null ? favorite_marker(match.id) : ""
             );
             return row;
         }
@@ -1145,6 +1333,70 @@ namespace Ilia {
             start_app(app_info, environment, int.max(ACTIVATE_TIMEOUT_MS - waited_ms, 1));
         }
 
+        /**
+         * Launch the highlighted app on the next free workspace, at most once. Nothing happens
+         * when no row is highlighted.
+         */
+        private void launch_selected_on_new_workspace() {
+            Gtk.TreeModel selected_model;
+            Gtk.TreeIter selected;
+            if (!item_view.get_selection().get_selected(out selected_model, out selected) || launching)
+                return;
+            launching = true;
+
+            DesktopAppInfo app_info;
+            DesktopAction ? action;
+            filter.@get(selected, ITEM_VIEW_COLUMN_APPINFO, out app_info, ITEM_VIEW_COLUMN_ACTION, out action);
+            launch_on_new_workspace.begin(app_info, action, get_monotonic_time());
+        }
+
+        /**
+         * Switch to the next free workspace, which the switch creates, and then start the app,
+         * or the action of it, there as Enter does. The workspace gets the name its wm.workspace.NN.name resource
+         * gives it; under sway the resources are the ones trawl serves, elsewhere those of the
+         * X resource database.
+         */
+        private async void launch_on_new_workspace(DesktopAppInfo app_info, DesktopAction ? action, int64 pressed_at) {
+            // Choose the GPU as Enter does, before the switch takes the focus from the window;
+            // as with Enter, actions start without the variables
+            string[] ? environment = null;
+            bool can_take_variables = get_dbus_activation_name(app_info) == null || has_desktop_exec(app_info);
+            if (action == null && prefers_non_default_gpu(app_info) && can_take_variables) {
+                bool known = yield gpus.wait(pressed_at + GPU_INFO_TIMEOUT_MS * 1000);
+                if (known && gpus.other_gpu_env().length > 0)
+                    environment = gpus.other_gpu_env();
+            }
+            int waited_ms = (int) ((get_monotonic_time() - pressed_at) / 1000);
+
+            // Read first: no other window manager request may come between finding the free
+            // number and switching to it
+            HashTable<string, string> ? trawl_resources = null;
+            if (wm_name == "sway")
+                trawl_resources = yield read_trawl_resources();
+
+            try {
+                var ipc = new IPCClient(wm_name);
+                int[] taken = {};
+                foreach (var workspace in ipc.getWorkspaces())
+                    taken += workspace.num;
+                int number = next_free_workspace_number(taken);
+
+                string resource = workspace_name_resource(number);
+                string ? name = trawl_resources != null ? trawl_resources.get(resource) : read_x_resource(item_view.get_display(), resource);
+                if (name == null || name == "")
+                    name = number.to_string();
+
+                // The window manager answers once it has switched, so the app opens there
+                ipc.runCommand("workspace number " + quote_workspace_name(name, wm_name));
+            } catch (GLib.Error e) {
+                stderr.printf("Failed to switch to a new workspace: %s\n", e.message);
+            }
+            if (action != null)
+                execute_action(app_info, action);
+            else
+                start_app(app_info, environment, int.max(ACTIVATE_TIMEOUT_MS - waited_ms, 1));
+        }
+
         /*
          * Start an app, with the variables in environment (names and values in turn) added to
          * its environment when that is not null. An app started over the bus is activated,
@@ -1196,6 +1448,10 @@ namespace Ilia {
          * org.freedesktop.Application interface, as the Desktop Entry Specification describes
          */
         private async void activate_app(DesktopAppInfo app_info, string bus_name, int timeout_ms) {
+            // Keep running until the app answers, also once the window has closed on losing the
+            // focus, as it does when the launch has switched the workspace
+            var application = GLib.Application.get_default();
+            application.hold();
             try {
                 var bus = yield Bus.get(BusType.SESSION);
 
@@ -1220,6 +1476,7 @@ namespace Ilia {
                 stderr.printf("Failed to activate %s: %s\n", app_info.get_name(), e.message);
             }
             session_controller.quit();
+            application.release();
         }
 
         /*
@@ -1260,6 +1517,9 @@ namespace Ilia {
          * org.freedesktop.Application interface, as the Desktop Entry Specification describes
          */
         private async void activate_action(DesktopAppInfo app_info, DesktopAction action, string bus_name) {
+            // Keep running until the app answers, as activate_app() does
+            var application = GLib.Application.get_default();
+            application.hold();
             try {
                 var bus = yield Bus.get(BusType.SESSION);
 

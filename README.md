@@ -47,6 +47,12 @@ For the filter they count as `App: Action`, so the application's name matches th
 They start like the app itself: in their own systemd scope, or over D-Bus for apps with `DBusActivatable=true`.
 A filter written as `app:action`, such as `term:pref` or `:private`, lists only actions, each under its application: those of the applications that the text before the colon lists, whose names hold every word after it.
 
+The `+` button below the list, or Ctrl and the `+` key (Ctrl+= on a US layout, or the keypad's `+`), opens a form inside the window for adding an application.
+It asks for a name and a command, and optionally an icon, a comment, keywords and whether the program runs in a terminal.
+The command is split into words with shell quoting rules (no expansion), and its program must be an executable file, given as an absolute path, a `~/` path or a name found on `PATH`.
+Add writes a new desktop entry to `$XDG_DATA_HOME/applications` (`~/.local/share/applications` by default), named after the application, with `-2`, `-3`, ... added when that desktop file id is taken.
+The new application is listed and highlighted at once. Escape or Cancel closes the form without writing anything.
+
 ### System Commands
 
 The `terminal` page runs the selected command, or the command line typed in the filter box, in a terminal. Shift+Enter keeps the terminal open once the command ends, so its output stays on screen. With `-q` the command runs without a terminal.

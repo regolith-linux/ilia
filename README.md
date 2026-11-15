@@ -17,6 +17,9 @@ Ilia provides pages to view and select from the following types of things:
 - Text List (`textlist`)
 - File Search (`tracker`)
 - Open Windows (`windows`)
+- Wi-Fi Networks (`wifi`)
+- Bluetooth Devices (`bluetooth`)
+- Power Profiles (`power`)
 
 ## Usage
 
@@ -49,6 +52,18 @@ The `textlist` page supports two additional parameters for more customization:
         -l: page label
         -i: page icon
 ```
+
+### Wi-Fi, Bluetooth and Power
+
+The `wifi`, `bluetooth` and `power` pages are quick panels for the system services behind them, reached on the system bus. Each is shown on its own with `-p` (it is not one of the pages `-a` shows). A line above the list says what Enter does, and each row has an icon, a name and, under it, labelled values such as `Signal 72% · WPA2 · Saved` or `Headphones · Paired · Battery 80%`; the connected network or device has a check mark. The window opens at once and the rows fill in as the service answers; they follow changes while the page is open.
+
+Enter acts on the highlighted row, and the row shows how it goes, without closing ilia: a busy mark and what is being done (`Connecting…`), then the new state (the check mark or the radio button moves), or a warning icon and the reason it failed (`Wrong password`, `Device not reachable`, `Not allowed`). The reason is also printed on standard error as `ilia: <row>: <reason>`. One action runs at a time; Escape closes ilia.
+
+- `wifi` (NetworkManager) lists the networks the Wi-Fi devices see, connected ones first, then by signal strength. Enter disconnects a connected network, activates a saved one, and joins an open one. For a WPA/WPA3 personal network a password field replaces the list (hidden text with a button to show it, Connect and Cancel; Enter connects, Escape goes back); the filter entry keeps its text. Joining is followed until NetworkManager reports the connection up or failed; a wrong password brings the password field back with the error, and the connection created for it is deleted. Enterprise (802.1X) networks are listed but joined from the system settings.
+- `bluetooth` (BlueZ) lists paired, connected and named devices, with their kind and battery level when known. Enter disconnects a connected device, connects a paired one, and pairs, trusts and connects any other. Discovery runs while the page is open, on the adapters that were not already discovering.
+- `power` (power-profiles-daemon, at `org.freedesktop.UPower.PowerProfiles` or the older `net.hadess.PowerProfiles`) lists the profiles with what each does and a radio button on the active one. There is no filter entry on this page. Enter makes the highlighted profile active.
+
+When a service is missing, or its radio is off, the page says so in a single row; Enter on the "is off" row turns the Wi-Fi radio or the Bluetooth adapters on.
 
 ## Configuration
 

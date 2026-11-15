@@ -151,6 +151,11 @@ namespace Ilia {
                     }
                 }
 
+                // A page showing its own text input takes the keys typed into it
+                bool super_held = (key.state & Gdk.ModifierType.SUPER_MASK) != 0;
+                if (key.keyval != KEY_CODE_ESCAPE && !is_super_key(key.keyval) && !super_held && dialog_pages[active_page].take_key(key))
+                    return true;
+
                 if (key_forwarder != null && !is_own_key(key) && key_forwarder.key_pressed(key))
                     return true;
 
@@ -227,8 +232,9 @@ namespace Ilia {
 
                 bool key_handled = false;
                 switch (key.keyval) {
-                        case KEY_CODE_ESCAPE: // Explicit exit
-                            quit();
+                        case KEY_CODE_ESCAPE: // Explicit exit, unless the page has something to cancel
+                            if (!dialog_pages[active_page].cancel())
+                                quit();
                             break;
                         case KEY_CODE_SUPER:
                         case KEY_CODE_SUPER_R: // Explicit exit, unless Super is pressed to complete a held layout-switch shortcut
@@ -296,6 +302,7 @@ namespace Ilia {
 
         public override void show_all() {
             base.show_all();
+            entry.visible = dialog_pages[active_page].has_filter();
             notebook.set_current_page((int) active_page);
             notebook.switch_page.connect(on_page_switch);
         }
@@ -460,6 +467,13 @@ namespace Ilia {
                     return new WindowPage();
                 case "tracker":
                     return new TrackerPage();
+                // The quick panels are shown on their own only: -a leaves them out
+                case "wifi":
+                    return new WifiPage();
+                case "bluetooth":
+                    return new BluetoothPage();
+                case "power":
+                    return new PowerPage();
                 default:
                     return null;
             }
@@ -623,6 +637,7 @@ namespace Ilia {
             } else {
                 active_page = page_num;
                 entry.set_sensitive(true);
+                entry.visible = dialog_pages[active_page].has_filter();
                 dialog_pages[active_page].on_entry_changed();
             }
             dialog_pages[active_page].show();

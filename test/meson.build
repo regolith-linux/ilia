@@ -29,7 +29,8 @@ unit_test_files = [
     'PageFile',
     'InputGrab',
     'QuickPanels',
-    'ResidentMode'
+    'ResidentMode',
+    'FeatureCatalogue'
 ]
 
 foreach name : unit_test_files

@@ -25,6 +25,7 @@ namespace Ilia {
             stdout.printf("\t'wifi' - join or leave a wireless network\n");
             stdout.printf("\t'bluetooth' - connect or disconnect a Bluetooth device\n");
             stdout.printf("\t'power' - choose a power profile\n");
+            stdout.printf("\t'features' - install or remove optional Regolith features\n");
             stdout.printf("\t'<name>' - a page defined in the file ilia/pages/<name>.page of an XDG configuration directory\n");
             Process.exit(0);
         }

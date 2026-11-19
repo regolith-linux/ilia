@@ -181,7 +181,7 @@ namespace Ilia {
      * program, so that the scope is not named after the terminal.
      */
     public static AppInfo get_runner_app_info(AppInfo app_info, string ? program = null) throws GLib.Error {
-        string systemd_run_path = GLib.Environment.find_program_in_path("systemd-run");
+        string systemd_run_path = CallerEnvironment.find_program("systemd-run");
         if (systemd_run_path == null)
             return app_info;
         string? app_id = app_info.get_id();
@@ -227,10 +227,10 @@ namespace Ilia {
         if (terminal != null)
             return { terminal, "-e" };
 
-        if (GLib.Environment.find_program_in_path("xdg-terminal-exec") != null && xdg_terminal_exec_has_terminal())
+        if (CallerEnvironment.find_program("xdg-terminal-exec") != null && xdg_terminal_exec_has_terminal())
             return { "xdg-terminal-exec" };
 
-        if (GLib.Environment.find_program_in_path("x-terminal-emulator") != null)
+        if (CallerEnvironment.find_program("x-terminal-emulator") != null)
             return { "x-terminal-emulator", "-e" };
 
         return null;
@@ -241,7 +241,7 @@ namespace Ilia {
      * an executable file (see find_terminal_program())
      */
     public static string ? get_terminal_from_environment() {
-        return find_terminal_program(GLib.Environment.get_variable("TERMINAL"));
+        return find_terminal_program(CallerEnvironment.get_variable("TERMINAL"));
     }
 
     /*
@@ -262,7 +262,7 @@ namespace Ilia {
         if (Path.is_absolute(terminal))
             path = terminal;
         else if (!terminal.contains("/")) // A bare name, looked up on PATH
-            path = GLib.Environment.find_program_in_path(terminal);
+            path = CallerEnvironment.find_program(terminal);
 
         if (path == null || !FileUtils.test(path, FileTest.IS_REGULAR) || !FileUtils.test(path, FileTest.IS_EXECUTABLE))
             return null;
@@ -283,13 +283,13 @@ namespace Ilia {
      * a terminal cannot open a window and fails, so those versions are passed over.
      */
     public static bool xdg_terminal_exec_has_terminal() {
-        string[] envp = Environ.get();
+        string[] envp = CallerEnvironment.get_environ() ?? Environ.get();
         foreach (unowned string name in DISPLAY_VARIABLES)
             envp = Environ.unset_variable(envp, name);
         try {
             int wait_status;
             Process.spawn_sync(null, { "xdg-terminal-exec", "--print-id" }, envp,
-                               SpawnFlags.SEARCH_PATH | SpawnFlags.STDOUT_TO_DEV_NULL | SpawnFlags.STDERR_TO_DEV_NULL,
+                               SpawnFlags.SEARCH_PATH | SpawnFlags.SEARCH_PATH_FROM_ENVP | SpawnFlags.STDOUT_TO_DEV_NULL | SpawnFlags.STDERR_TO_DEV_NULL,
                                null, null, null, out wait_status);
             return Process.if_exited(wait_status) && Process.exit_status(wait_status) == 0;
         } catch (SpawnError e) {
@@ -455,7 +455,7 @@ namespace Ilia {
     public static string[] get_desktop_launch_argv(DesktopAppInfo app_info, string exec, string[] ? terminal) throws ShellError {
         string[] argv = {};
 
-        if (GLib.Environment.find_program_in_path("systemd-run") != null)
+        if (CallerEnvironment.find_program("systemd-run") != null)
             argv = { "systemd-run", "--user", "--scope", "--unit", systemd_scope_unit_name(app_info.get_id()) };
 
         if (terminal != null && needs_terminal(app_info)) {

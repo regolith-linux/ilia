@@ -4,7 +4,7 @@ module_lock_backend = shared_module('ilia-module-lock-test', 'ModuleLockBackend.
     dependencies: [gio_2_0_dep, gmodule_2_0_dep])
 test('GioModuleLock',
     executable('GioModuleLock', 'GioModuleLockTest.vala', ilia_sources,
-        dependencies: ilia_deps, c_args: ['-DG_SETTINGS_ENABLE_BACKEND']),
+        dependencies: ilia_deps, vala_args: ilia_vala_args, c_args: ['-DG_SETTINGS_ENABLE_BACKEND']),
     depends: module_lock_backend,
     env: ['GIO_EXTRA_MODULES=' + meson.current_build_dir(),
           'GSETTINGS_BACKEND=ilia-module-lock-test',
@@ -25,10 +25,11 @@ unit_test_files = [
     'KeybindingsPage',
     'WmBindings',
     'HelpPage',
-    'KeyListenerGuard'
+    'KeyListenerGuard',
+    'ResidentMode'
 ]
 
 foreach name : unit_test_files
-    test(name, executable(name, name + 'Test.vala', ilia_sources, dependencies: ilia_deps),
+    test(name, executable(name, name + 'Test.vala', ilia_sources, dependencies: ilia_deps, vala_args: ilia_vala_args),
          env: ['ILIA_TEST_DATA=' + meson.current_source_dir() / 'data'])
 endforeach

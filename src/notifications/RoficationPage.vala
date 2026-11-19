@@ -22,6 +22,9 @@ namespace Ilia {
 
         // The widget to display list of available options
         private Gtk.TreeView item_view;
+        // The window was closed while the page was still loading: in the background copy the
+        // process goes on, so what arrives later is dropped
+        private bool closed = false;
         // Model for selections
         private Gtk.ListStore model;
         // View on model of filtered elements
@@ -110,6 +113,19 @@ namespace Ilia {
         // Initialize the view displaying selections
         private void create_item_view() {
             item_view = new Gtk.TreeView.with_model(filter);
+            item_view.destroy.connect(() => {
+                closed = true;
+                if (load_cancellable != null)
+                    load_cancellable.cancel();
+                if (place_view_source != 0) {
+                    Source.remove(place_view_source);
+                    place_view_source = 0;
+                }
+                // The filter and the model call back into the page, and so keep it: drop them,
+                // as the background copy goes on after the window
+                filter = null;
+                model = null;
+            });
 
             // Do not show column headers
             item_view.headers_visible = false;
@@ -189,14 +205,14 @@ namespace Ilia {
             try {
                 notifications = yield rofi_client.get_notifications(cancellable);
             } catch (GLib.Error err) {
-                if (cancellable.is_cancelled())
-                    return; // a newer request took over
+                if (cancellable.is_cancelled() || closed)
+                    return; // a newer request took over, or the window is gone
                 load_cancellable = null;
                 stderr.printf("Error: load_notifications failed: %s\n", err.message);
                 show_load_error(err);
                 return;
             }
-            if (cancellable.is_cancelled())
+            if (cancellable.is_cancelled() || closed)
                 return;
             load_cancellable = null;
 
@@ -541,7 +557,7 @@ namespace Ilia {
             }
 
             try {
-                if (!app_info.launch_uris(null, null))
+                if (!app_info.launch_uris(null, CallerEnvironment.create_launch_context()))
                     throw new IOError.FAILED("%s did not start", app_info.get_display_name());
 
                 GLib.Thread.usleep(post_launch_sleep);

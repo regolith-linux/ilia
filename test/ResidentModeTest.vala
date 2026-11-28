@@ -111,6 +111,66 @@ public void test_one_server_per_session() {
     assert (Ilia.bind_resident_socket(other) != null);
 }
 
+// Calls of screen handlers connected with a window as their data, as the Wayland backend's is, and of others
+class MonitorHandlers {
+    public static int window_calls = 0;
+    public static int other_calls = 0;
+
+    public static void on_window_changed(Gdk.Screen screen, void * window) {
+        window_calls++;
+    }
+
+    public static void on_other_changed(Gdk.Screen screen, void * data) {
+        other_calls++;
+    }
+}
+
+// A closed window's GdkWindow is not left behind: the reference GTK 3's Wayland backend keeps is
+// given back, and no other. The window here is drawn inside another one, so no backend holds it.
+public void test_release_kept_reference() {
+    var attributes = Gdk.WindowAttr() {
+        window_type = Gdk.WindowType.TOPLEVEL,
+        wclass = Gdk.WindowWindowClass.INPUT_OUTPUT,
+        width = 10,
+        height = 10
+    };
+    var toplevel = new Gdk.Window(null, attributes, 0);
+    attributes.window_type = Gdk.WindowType.CHILD;
+    var window = new Gdk.Window(toplevel, attributes, 0);
+    bool freed = false;
+    window.weak_ref((object) => { freed = true; });
+
+    // A window in use is left alone, however many hold it
+    window.ref();
+    assert (!Ilia.DialogWindow.release_kept_reference(window));
+    assert (window.ref_count == 2);
+    window.unref();
+
+    // As in the background copy, look at the window once GDK is done with what it had pending
+    window.destroy();
+    while (MainContext.default().pending())
+        MainContext.default().iteration(false);
+
+    // Held by nothing else: nothing to give back
+    assert (!Ilia.DialogWindow.release_kept_reference(window));
+    assert (window.ref_count == 1);
+
+    // Held as the Wayland backend holds it, with its handler for monitor changes on the screen
+    var screen = window.get_display().get_default_screen();
+    Signal.connect(screen, "monitors-changed", (Callback) MonitorHandlers.on_window_changed, window);
+    Signal.connect(screen, "monitors-changed", (Callback) MonitorHandlers.on_other_changed, null);
+    window.ref();
+    assert (Ilia.DialogWindow.release_kept_reference(window));
+    assert (window.ref_count == 1 && !freed);
+
+    // The handler is gone with the reference, other handlers stay
+    Signal.emit_by_name(screen, "monitors-changed");
+    assert (MonitorHandlers.window_calls == 0 && MonitorHandlers.other_calls == 1);
+
+    window = null;
+    assert (freed);
+}
+
 public static int main(string[] args) {
     Test.init(ref args);
 
@@ -119,6 +179,11 @@ public static int main(string[] args) {
     Test.add_func("/test_resident_pages", test_resident_pages);
     Test.add_func("/test_caller_environment", test_caller_environment);
     Test.add_func("/test_one_server_per_session", test_one_server_per_session);
+    // Needs a display
+    if (Gdk.init_check(ref args))
+        Test.add_func("/test_release_kept_reference", test_release_kept_reference);
+    else
+        Test.message("no display: /test_release_kept_reference skipped");
 
     return Test.run();
 }

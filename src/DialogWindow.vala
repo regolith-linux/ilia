@@ -43,6 +43,8 @@ namespace Ilia {
         private uint active_page = 0;
         // Mode switcher
         private Gtk.Notebook notebook;
+        // At the end of the tab row: the action widgets of the pages, the active page's shown
+        private Gtk.Box page_actions;
         // Filtering text box
         private Gtk.Entry entry;
         // Settings backend
@@ -94,6 +96,18 @@ namespace Ilia {
             bool all_page_mode = arg_map.contains("-a");
 
             init_pages(arg_map, focus_page, all_page_mode);
+
+            page_actions = new Gtk.Box(Gtk.Orientation.HORIZONTAL, 0);
+            foreach (var page in dialog_pages) {
+                var action = page.get_action_widget();
+                if (action != null) {
+                    action.no_show_all = true;
+                    page_actions.pack_end(action, false, false, 0);
+                }
+            }
+            notebook.set_action_widget(page_actions, PackType.END);
+            // An internal child of the notebook: show_all() does not reach it
+            page_actions.show();
 
             grid = new Gtk.Grid();
             grid.get_style_context().add_class("root_box");
@@ -304,6 +318,16 @@ namespace Ilia {
             base.show_all();
             notebook.set_current_page((int) active_page);
             notebook.switch_page.connect(on_page_switch);
+            show_page_action();
+        }
+
+        // Show the action widget of the active page only
+        private void show_page_action() {
+            for (int i = 0; i < dialog_pages.length; ++i) {
+                var action = dialog_pages[i].get_action_widget();
+                if (action != null)
+                    action.visible = i == active_page;
+            }
         }
 
         /**
@@ -562,6 +586,7 @@ namespace Ilia {
                 entry.set_sensitive(true);
                 dialog_pages[active_page].on_entry_changed();
             }
+            show_page_action();
             dialog_pages[active_page].show();
         }
 

@@ -69,6 +69,14 @@ namespace Ilia {
         }
 
         /**
+         * A small widget the window shows at the end of the tab row while the page is shown,
+         * such as a button for an action of the page; null for none
+         */
+        public virtual Gtk.Widget ? get_action_widget() {
+            return null;
+        }
+
+        /**
          * Page returns character that should cause the page to be selected if pressed
          */
         public abstract char get_keybinding();

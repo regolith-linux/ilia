@@ -80,6 +80,14 @@ namespace Ilia {
         public static void prefetch_apps() {
             if (prefetch_started) return;
             prefetch_started = true;
+            // Let GIO set up its VFS on this thread before the worker starts. Otherwise the worker's
+            // first GFile (a desktop entry whose Icon is a path) sets it up, and to do that it needs
+            // GIO's module lock. GTK's startup on this thread can hold that lock at the same time while
+            // it builds the GSettings backend, and the keyfile backend and dconf 51 create a GFile while
+            // they are built, so each thread waits for the other forever. See
+            // https://gitlab.gnome.org/GNOME/glib/-/issues/843 and
+            // https://gitlab.gnome.org/GNOME/dconf/-/commit/0d7ead64 (file_is_on_nfs)
+            GLib.Vfs.get_default();
             new Thread<void *>("ilia-apps", () => {
                 var list = AppInfo.get_all();
                 Idle.add(() => {

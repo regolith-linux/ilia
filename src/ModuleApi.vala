@@ -61,6 +61,22 @@ namespace Ilia {
         public abstract bool key_event(Gdk.EventKey event_key);
 
         /**
+         * Offer a key event to the page before the window's own key bindings. A page that shows
+         * content of its own over its list, such as a form, returns true for the keys it takes.
+         */
+        public virtual bool capture_key_event(Gdk.EventKey event_key) {
+            return false;
+        }
+
+        /**
+         * A small widget the window shows at the end of the tab row while the page is shown,
+         * such as a button for an action of the page; null for none
+         */
+        public virtual Gtk.Widget ? get_action_widget() {
+            return null;
+        }
+
+        /**
          * Page returns character that should cause the page to be selected if pressed
          */
         public abstract char get_keybinding();

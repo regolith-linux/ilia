@@ -37,6 +37,16 @@ On a system with two GPUs, apps whose desktop file sets `PrefersNonDefaultGPU=tr
 Shift+Enter or Shift+click does the opposite: it starts other apps on that GPU, and apps that prefer it on the default one.
 ilia asks [switcheroo-control](https://gitlab.freedesktop.org/hadess/switcheroo-control) on the system bus which GPUs there are and which environment variables (such as `DRI_PRIME`) select them. Without switcheroo-control, apps start as usual.
 
+The `+` at the right end of the tab row, shown on the Applications page, or Ctrl and the `+` key (Ctrl+= on a US layout, or the keypad's `+`), opens a form inside the window for adding an application.
+The program comes first, then its arguments, split into words with shell quoting rules (no expansion). The program must be an executable file, given as an absolute path, a `~/` path or a name found on `PATH`.
+The line under the field says which file runs, or why the program cannot be used: not found, not executable, a folder, a broken link.
+Tab completes program names and paths, the arrow keys pick one of the suggestions, and Browse… shows a file chooser in the window.
+The name is filled in from the program; the line under it gives the file the entry will be saved as, or warns that an application of that name is listed already.
+The icon is a theme icon name or an image file, previewed beside the field. Choose… searches icon names and what the installed applications are for, so "notes" finds the icon of an editor whose keywords say notes.
+A comment, keywords and whether the program runs in a terminal are optional.
+Add is available once the program is found and there is a name. It writes a new desktop entry to `$XDG_DATA_HOME/applications` (`~/.local/share/applications` by default), named after the application, with `-2`, `-3`, ... added when that desktop file id is taken.
+The new application is listed and highlighted at once. Escape steps back out of the suggestions, the file chooser or the icon picker, then closes the form without writing anything, as Cancel does.
+
 ### Text List
 
 The `textlist` page is a bit different than the others pages.

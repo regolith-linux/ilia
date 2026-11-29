@@ -27,7 +27,9 @@ unit_test_files = [
     'HelpPage',
     'KeyListenerGuard',
     'PageFile',
-    'NewDesktopEntry'
+    'NewDesktopEntry',
+    'AddAppHelpers',
+    'IconSearch'
 ]
 
 foreach name : unit_test_files

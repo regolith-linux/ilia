@@ -25,6 +25,37 @@ char * default_css = """
                 .keybindings {
                     font-family: monospace;
                 }
+
+                .add_app_title {
+                    font-weight: bold;
+                }
+
+                .add_app_note, .add_app_icon_name {
+                    font-size: smaller;
+                }
+
+                .add_app_note.success {
+                    color: #26a269;
+                }
+
+                .add_app_note.warning {
+                    color: #c64600;
+                }
+
+                .add_app_note.error {
+                    color: #c01c28;
+                }
+
+                .add_app_suggestions {
+                    background-color: @theme_base_color;
+                    border: 1px solid @borders;
+                    box-shadow: 0 2px 4px alpha(black, 0.25);
+                }
+
+                .add_app_button {
+                    min-height: 0;
+                    padding: 2px 6px;
+                }
             """;
 
 namespace Ilia {

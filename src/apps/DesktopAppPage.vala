@@ -66,7 +66,7 @@ namespace Ilia {
 
         private Gtk.TreePath path;
 
-        // The strip below the list, with the button that opens the form
+        // The + at the end of the tab row, shown while this page is, that opens the form
         private Gtk.Button add_app_button;
         private AddAppForm add_app_form;
         // Covers the list while the form is shown; the list stays as it is underneath
@@ -191,22 +191,19 @@ namespace Ilia {
             list_overlay.add(scrolled);
             list_overlay.add_overlay(add_app_sheet);
 
-            // One line below the list; the + button sits at its right end
-            add_app_button = new Gtk.Button.with_label("+");
+            // A small flat button like the tab buttons, which the window puts at the end of the tab row
+            var add_icon = new Gtk.Image.from_icon_name("list-add-symbolic", Gtk.IconSize.BUTTON);
+            add_icon.show();
+            add_app_button = new Gtk.Button();
+            add_app_button.add(add_icon);
             add_app_button.relief = Gtk.ReliefStyle.NONE;
             add_app_button.can_focus = false; // the keys stay with the filter and the list
+            add_app_button.tooltip_text = "Add an application (Ctrl+=)";
+            add_app_button.get_style_context().add_class("add_app_button");
             add_app_button.get_accessible().set_name("Add application");
             add_app_button.clicked.connect(open_add_app_form);
 
-            var strip = new Gtk.Box(Gtk.Orientation.HORIZONTAL, 0);
-            strip.get_style_context().add_class("app_strip");
-            strip.pack_end(add_app_button, false, false, 0);
-
-            var page_box = new Gtk.Box(Gtk.Orientation.VERTICAL, 0);
-            page_box.pack_start(list_overlay, true, true, 0);
-            page_box.pack_start(strip, false, false, 0);
-
-            root_widget = page_box;
+            root_widget = list_overlay;
 
             // Keys can arrive before the list does: the navigation handler needs a path
             set_selection();
@@ -233,6 +230,10 @@ namespace Ilia {
 
         public Gtk.Widget get_root() {
             return root_widget;
+        }
+
+        public Gtk.Widget ? get_action_widget() {
+            return add_app_button;
         }
 
         public bool key_event(Gdk.EventKey key) {
@@ -317,7 +318,21 @@ namespace Ilia {
             entry.sensitive = false;
             add_app_button.sensitive = false;
             add_app_sheet.show();
-            add_app_form.reset();
+            add_app_form.reset(listed_apps());
+        }
+
+        // The apps in the list, hidden ones left out
+        private DesktopAppInfo[] listed_apps() {
+            DesktopAppInfo[] apps = {};
+            Gtk.TreeIter row;
+            for (bool next = model.get_iter_first(out row); next; next = model.iter_next(ref row)) {
+                AppMatch match;
+                DesktopAppInfo app_info;
+                model.@get(row, ITEM_VIEW_COLUMN_MATCH, out match, ITEM_VIEW_COLUMN_APPINFO, out app_info);
+                if (app_info != null && (match == null || !match.removed))
+                    apps += app_info;
+            }
+            return apps;
         }
 
         // Show the list again, as it was before the form was opened
@@ -370,9 +385,11 @@ namespace Ilia {
         }
 
         public void show() {
-            if (add_app_form_is_open())
+            if (add_app_form_is_open()) {
+                // The window makes the filter sensitive again when it switches back to this page
+                entry.sensitive = false;
                 add_app_form.take_focus();
-            else
+            } else
                 item_view.grab_focus ();
             debug("DesktopAppPage ready to accept keystrokes (%.3f seconds since app start)", app_timer.elapsed());
         }

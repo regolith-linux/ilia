@@ -36,7 +36,7 @@ namespace Ilia {
         }
 
         public string get_help() {
-            return "This dialog allows for the executing commands on the user path. Initially all commands are presented. The user may filter the list in the top text box. The arrow keys may be used to select from the list, and enter or clicking on an item will launch it. If no item matches, enter runs the typed command line, including any arguments.";
+            return "This dialog allows for the executing commands on the user path. Initially all commands are presented. The user may filter the list in the top text box. The arrow keys may be used to select from the list, and enter or clicking on an item will launch it. If no item matches, enter runs the typed command line, including any arguments. With shift held, the terminal stays open once the command ends.";
         }
 
         public char get_keybinding() {
@@ -47,6 +47,7 @@ namespace Ilia {
             var keybindings = new HashTable<string, string ?>(str_hash, str_equal);
 
             keybindings.set("enter", "Execute Command");
+            keybindings.set("shift+enter", "Execute Command, Keep Terminal Open");
 
             return keybindings;
         }
@@ -112,8 +113,22 @@ namespace Ilia {
 
             var keycode = event_key.keyval;
 
+            // Shift+Enter: the same launch, with the terminal left open once the command ends
+            bool hold = only_shift(event_key.state);
+
             if (is_enter_key(keycode) && !filter.get_iter_first(out iter) && entry.text.length > 0) {
-                execute_command(entry.text);
+                execute_command(entry.text, hold);
+                return true;
+            }
+
+            if (is_enter_key(keycode) && hold) {
+                // The highlighted row, which Enter alone has the list activate
+                Gtk.TreeModel model;
+                Gtk.TreeIter selected;
+                if (item_view.get_selection().get_selected(out model, out selected))
+                    execute_command_from_selection(selected, true);
+                else if (filter.get_iter(out selected, path))
+                    execute_command_from_selection(selected, true);
                 return true;
             }
 
@@ -203,25 +218,34 @@ namespace Ilia {
         }
 
         // launch a desktop app
-        public void execute_command_from_selection(Gtk.TreeIter selection) {
+        public void execute_command_from_selection(Gtk.TreeIter selection, bool hold = false) {
             string cmd_path;
             filter.@get(selection, ITEM_VIEW_COLUMN_NAME, out cmd_path);
 
-            if (cmd_path != null) execute_command(Shell.quote(cmd_path));
+            if (cmd_path != null) execute_command(Shell.quote(cmd_path), hold);
         }
 
-        // command is in shell syntax: a quoted path, or a typed command line with arguments
-        private void execute_command(string command) {
-            // TODO ~ Enable two launch modes with some modifier.  By default terminal exits when program exits.
-            // todo is to add another mode in which the terminal does not exit after program completes.
-
-            // if -q is given, run the command without opening a terminal emulator
-            string commandline = build_command_line(command, this.quiet);
-
-
+        /*
+         * command is in shell syntax: a quoted path, or a typed command line with arguments.
+         * By default the terminal exits when the program exits; with hold it stays open, showing
+         * what the program wrote. GLib's own choice of terminal cannot be held open.
+         */
+        private void execute_command(string command, bool hold = false) {
             try {
-                var app_info = AppInfo.create_from_commandline(commandline, null, GLib.AppInfoCreateFlags.NONE);
-                var runner = get_runner_app_info(app_info);
+                // The scope is named after the program the command runs, not the terminal it runs in
+                string program = get_command_program(command);
+
+                // if -q is given, run the command without opening a terminal emulator
+                string[] ? terminal = this.quiet ? null : get_terminal_argv();
+
+                AppInfo runner;
+                if (this.quiet || terminal != null) {
+                    var app_info = AppInfo.create_from_commandline(build_command_line(command, terminal, hold), null, GLib.AppInfoCreateFlags.NONE);
+                    runner = get_runner_app_info(app_info, program);
+                } else {
+                    // GLib picks a terminal it knows, and runs the command outside a scope, as for a Terminal=true app
+                    runner = AppInfo.create_from_commandline(build_command_line(command, null), null, GLib.AppInfoCreateFlags.NEEDS_TERMINAL);
+                }
 
                 if (!runner.launch(null, null))
                     stderr.printf("Error: execute_command failed\n");

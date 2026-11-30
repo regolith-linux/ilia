@@ -83,6 +83,17 @@ namespace Ilia {
     }
 
     /**
+     * True when Shift is the only modifier held, of those that make a different shortcut
+     * (Super is MOD4 in X11 key events)
+     */
+    public static bool only_shift(Gdk.ModifierType state) {
+        var modifiers = state & (Gdk.ModifierType.SHIFT_MASK | Gdk.ModifierType.CONTROL_MASK
+                                 | Gdk.ModifierType.MOD1_MASK | Gdk.ModifierType.MOD4_MASK
+                                 | Gdk.ModifierType.SUPER_MASK);
+        return modifiers == Gdk.ModifierType.SHIFT_MASK;
+    }
+
+    /**
      * True for the Super keys, left and right
      */
     public static bool is_super_key(uint keyval) {
@@ -120,8 +131,12 @@ namespace Ilia {
      *
      * The command is started in its own systemd scope. Desktop entries are launched
      * with get_desktop_launch_argv() instead, which keeps what the entry asks for.
+     *
+     * @param program The program the command line runs, which names the scope; the
+     * executable of the command line when null. A command run in a terminal passes the
+     * program, so that the scope is not named after the terminal.
      */
-    public static AppInfo get_runner_app_info(AppInfo app_info) throws GLib.Error {
+    public static AppInfo get_runner_app_info(AppInfo app_info, string ? program = null) throws GLib.Error {
         string systemd_run_path = GLib.Environment.find_program_in_path("systemd-run");
         if (systemd_run_path == null)
             return app_info;
@@ -129,12 +144,244 @@ namespace Ilia {
         string exec = app_info.get_commandline();
         // Command lines (the terminal and commands pages) have no desktop id:
         // name the scope after the program instead.
-        string unit_id = (app_id != null && app_id != "") ? app_id : Path.get_basename(app_info.get_executable());
+        string unit_id = (app_id != null && app_id != "") ? app_id : (program ?? Path.get_basename(app_info.get_executable()));
 
         string random_suffix = Uuid.string_random().slice(0, 8);
         string unit_name = "run_ilia_" + systemd_escape(unit_id) + "_" + random_suffix + ".scope";
         string systemd_launch = "systemd-run --user --scope --unit \"" + unit_name + "\" " + exec;
         return AppInfo.create_from_commandline(systemd_launch, app_id, AppInfoCreateFlags.NONE);
+    }
+
+    /*
+     * The terminal for a launch that needs one, as the start of a command: the program
+     * and its arguments follow, each a separate argument. In this order:
+     *
+     * 1. The TERMINAL environment variable, when it names an executable file: a bare name
+     *    found on PATH, or an absolute path. It runs as <terminal> -e <program>.
+     * 2. The terminal the session opens, the wm.program.terminal resource its terminal
+     *    keybinding launches (see get_session_terminal()), when it names an executable file
+     *    in the same way. It runs as <terminal> -e <program> too.
+     * 3. xdg-terminal-exec, when it is on PATH and has a terminal to offer here (from its
+     *    configuration, including the lists for XDG_CURRENT_DESKTOP). The program follows it.
+     * 4. x-terminal-emulator -e <program>, the alternative of Debian and Ubuntu.
+     *
+     * Null when none of them gives a terminal: the launch is then left to GLib, which picks
+     * a terminal it knows.
+     */
+    public static string[] ? get_terminal_argv() {
+        return get_terminal_argv_for(get_session_terminal());
+    }
+
+    /*
+     * get_terminal_argv(), with session_terminal as the value of the wm.program.terminal
+     * resource (null when it is not set)
+     */
+    public static string[] ? get_terminal_argv_for(string ? session_terminal) {
+        string ? terminal = get_terminal_from_environment();
+        if (terminal != null)
+            return { terminal, "-e" };
+
+        terminal = find_terminal_program(session_terminal);
+        if (terminal != null)
+            return { terminal, "-e" };
+
+        if (GLib.Environment.find_program_in_path("xdg-terminal-exec") != null && xdg_terminal_exec_has_terminal())
+            return { "xdg-terminal-exec" };
+
+        if (GLib.Environment.find_program_in_path("x-terminal-emulator") != null)
+            return { "x-terminal-emulator", "-e" };
+
+        return null;
+    }
+
+    /*
+     * The terminal the TERMINAL environment variable names, or null when it does not name
+     * an executable file (see find_terminal_program())
+     */
+    public static string ? get_terminal_from_environment() {
+        return find_terminal_program(GLib.Environment.get_variable("TERMINAL"));
+    }
+
+    /*
+     * The executable file a terminal setting names, or null when it names none: unset or
+     * empty, a name that is not on PATH, a directory, a file that cannot be executed. A
+     * value with spaces is taken as a whole, never split into words, and so is no terminal
+     * either.
+     */
+    public static string ? find_terminal_program(string ? terminal) {
+        if (terminal == null || terminal == "")
+            return null;
+
+        for (int i = 0; i < terminal.length; ++i)
+            if (terminal[i].isspace())
+                return null;
+
+        string ? path = null;
+        if (Path.is_absolute(terminal))
+            path = terminal;
+        else if (!terminal.contains("/")) // A bare name, looked up on PATH
+            path = GLib.Environment.find_program_in_path(terminal);
+
+        if (path == null || !FileUtils.test(path, FileTest.IS_REGULAR) || !FileUtils.test(path, FileTest.IS_EXECUTABLE))
+            return null;
+        return path;
+    }
+
+    // What a terminal needs to open a window, or to reach a terminal server on the session bus
+    private const string[] DISPLAY_VARIABLES = {
+        "DISPLAY", "WAYLAND_DISPLAY", "WAYLAND_SOCKET", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"
+    };
+
+    /*
+     * True if xdg-terminal-exec has a terminal to offer in this environment: it prints the
+     * desktop entry of the terminal it would use, and fails when it has none.
+     *
+     * Older versions, such as the 2023 snapshot in Ubuntu 24.04, do not know --print-id and
+     * open a terminal to run it. The check runs without a display or session bus, where such
+     * a terminal cannot open a window and fails, so those versions are passed over.
+     */
+    public static bool xdg_terminal_exec_has_terminal() {
+        string[] envp = Environ.get();
+        foreach (unowned string name in DISPLAY_VARIABLES)
+            envp = Environ.unset_variable(envp, name);
+        try {
+            int wait_status;
+            Process.spawn_sync(null, { "xdg-terminal-exec", "--print-id" }, envp,
+                               SpawnFlags.SEARCH_PATH | SpawnFlags.STDOUT_TO_DEV_NULL | SpawnFlags.STDERR_TO_DEV_NULL,
+                               null, null, null, out wait_status);
+            return Process.if_exited(wait_status) && Process.exit_status(wait_status) == 0;
+        } catch (SpawnError e) {
+            return false;
+        }
+    }
+
+    // The session resource that names the terminal the session opens (Regolith's wm-config
+    // binds its terminal key to it with set_from_resource)
+    public const string TERMINAL_RESOURCE = "wm.program.terminal";
+
+    /*
+     * The value of the wm.program.terminal resource, as the window manager reads it for its
+     * set_from_resource lines, or null when it is not set. Under X11 (i3) that is the X
+     * resource database of the display, read now; under Wayland (sway-regolith), the
+     * resources the trawl service holds.
+     */
+    public static string ? get_session_terminal() {
+        var display = Gdk.Display.get_default();
+        if (display == null)
+            return null;
+
+        var x11_display = display as Gdk.X11.Display;
+        if (x11_display != null)
+            return get_x_resource(read_resource_manager(x11_display.get_xdisplay()), TERMINAL_RESOURCE);
+        return get_trawl_resource(TERMINAL_RESOURCE);
+    }
+
+    // The RESOURCE_MANAGER property of the default root window (what xrdb loads), or null without one
+    private static string ? read_resource_manager(X.Display xdisplay) {
+        X.Atom actual_type;
+        int actual_format;
+        ulong nitems, bytes_after;
+        void* data = null;
+        xdisplay.get_window_property(xdisplay.default_root_window(), xdisplay.intern_atom("RESOURCE_MANAGER", false),
+                                     0, long.MAX / 4, false, X.XA_STRING,
+                                     out actual_type, out actual_format, out nitems, out bytes_after, out data);
+        string ? resources = null;
+        if (data != null) {
+            if (actual_type == X.XA_STRING && actual_format == 8)
+                resources = ((string) data).substring(0, (long) nitems);
+            X.free(data);
+        }
+        return resources;
+    }
+
+    /*
+     * The value of an X resource, looked up as i3 looks up set_from_resource values (with
+     * xcb-xrm, by name only), or null when it is not set. The database is resource_manager,
+     * the RESOURCE_MANAGER property; without that property, ~/.Xresources, else ~/.Xdefaults.
+     * The file XENVIRONMENT names, else ~/.Xdefaults-<host name>, is merged in on top.
+     */
+    public static string ? get_x_resource(string ? resource_manager, string name) {
+        Xrm.initialize();
+        Xrm.Database ? database = null;
+        string home = Environment.get_variable("HOME") ?? Environment.get_home_dir(); // as xcb-xrm finds it
+        if (resource_manager != null)
+            database = Xrm.Database.from_string(resource_manager);
+        else
+            database = Xrm.Database.from_file(Path.build_filename(home, ".Xresources"))
+                       ?? Xrm.Database.from_file(Path.build_filename(home, ".Xdefaults"));
+
+        string ? environment_file = Environment.get_variable("XENVIRONMENT");
+        if (environment_file == null)
+            environment_file = Path.build_filename(home, ".Xdefaults-" + Environment.get_host_name());
+        Xrm.Database.combine_file(environment_file, ref database, true);
+
+        if (database == null)
+            return null;
+        unowned string ? type;
+        Xrm.Value value;
+        if (!database.get_resource(name, name, out type, out value) || value.addr == null)
+            return null;
+        return ((string) value.addr).dup();
+    }
+
+    // The trawl service, which holds the resources sway-regolith reads set_from_resource values from
+    public const string TRAWL_BUS_NAME = "org.regolith.Trawl";
+    public const string TRAWL_OBJECT_PATH = "/org/regolith/Trawl";
+    public const string TRAWL_INTERFACE = "org.regolith.trawl1";
+
+    /*
+     * The resources in a reply to Get(TRAWL_INTERFACE, "Resources"), by name; empty when the
+     * reply holds no a{ss}
+     */
+    public static HashTable<string, string> trawl_resources_from_reply(Variant reply) {
+        var resources = new HashTable<string, string> (str_hash, str_equal);
+        Variant all;
+        reply.get("(v)", out all);
+        if (all.is_of_type(new VariantType("a{ss}"))) {
+            var iter = all.iterator();
+            string key;
+            string value;
+            while (iter.next("{ss}", out key, out value))
+                resources.insert(key.strip(), value);
+        }
+        return resources;
+    }
+
+    /*
+     * The value of a resource the trawl service holds, or null when it is not set or trawl
+     * is not running
+     */
+    public static string ? get_trawl_resource(string name) {
+        try {
+            var bus = Bus.get_sync(BusType.SESSION);
+            var reply = bus.call_sync(TRAWL_BUS_NAME, TRAWL_OBJECT_PATH,
+                                      "org.freedesktop.DBus.Properties", "Get",
+                                      new Variant("(ss)", TRAWL_INTERFACE, "Resources"),
+                                      new VariantType("(v)"), DBusCallFlags.NO_AUTO_START, 1000, null);
+            return trawl_resources_from_reply(reply).lookup(name);
+        } catch (GLib.Error e) {
+            debug("No trawl resources: %s", e.message);
+        }
+        return null;
+    }
+
+    /*
+     * The words that make a command keep its terminal open once it ends: the command
+     * follows them, its program and each argument a separate word. A shell runs it as
+     * given ("$@" expands to exactly those words and nothing in them), then waits until
+     * the terminal is closed.
+     */
+    public const string[] HOLD_TERMINAL_ARGV = {
+        "/bin/sh", "-c", "\"$@\"; exec sleep infinity", "sh"
+    };
+
+    /*
+     * The program a command line in shell syntax runs: the base name of its first word
+     */
+    public static string get_command_program(string command) throws ShellError {
+        string[] argv;
+        Shell.parse_argv(command, out argv);
+        return Path.get_basename(argv[0]);
     }
 
     /* True if the desktop file asks to be run in a terminal (Terminal=true) */
@@ -194,12 +441,15 @@ namespace Ilia {
      * The command that launches a desktop entry, as a program and its arguments
      *
      * The entry is started in its own systemd scope when systemd-run is available. For
-     * Terminal=true the terminal is started inside the scope, as x-terminal-emulator -e
-     * <program>, so the terminal and the program running in it share the scope; without
-     * x-terminal-emulator such an entry is left to GLib. The command is meant to run in
-     * the directory get_desktop_working_directory() gives.
+     * Terminal=true the terminal is started inside the scope, followed by the program,
+     * so the terminal and the program running in it share the scope; without a terminal
+     * from get_terminal_argv() such an entry is left to GLib. The command is meant to run
+     * in the directory get_desktop_working_directory() gives.
+     *
+     * @param terminal The terminal a Terminal=true entry runs in, as get_terminal_argv()
+     * gives it; not used for other entries
      */
-    public static string[] get_desktop_launch_argv(DesktopAppInfo app_info) throws ShellError {
+    public static string[] get_desktop_launch_argv(DesktopAppInfo app_info, string[] ? terminal) throws ShellError {
         string[] argv = {};
 
         if (GLib.Environment.find_program_in_path("systemd-run") != null) {
@@ -208,9 +458,9 @@ namespace Ilia {
             argv = { "systemd-run", "--user", "--scope", "--unit", unit_name };
         }
 
-        if (needs_terminal(app_info)) {
-            argv += "x-terminal-emulator";
-            argv += "-e";
+        if (terminal != null && needs_terminal(app_info)) {
+            foreach (unowned string arg in terminal)
+                argv += arg;
         }
 
         foreach (unowned string arg in expand_desktop_exec(app_info))
@@ -284,15 +534,26 @@ namespace Ilia {
      * Build the command line that the commands page launches
      *
      * @param command A command line in shell syntax: a quoted path from the list, or the text typed by the user
-     * @param quiet If true run the command directly, otherwise in x-terminal-emulator
+     * @param terminal The terminal to run the command in, as get_terminal_argv() gives it, or null to run the command directly
+     * @param hold If true the terminal stays open once the command ends (HOLD_TERMINAL_ARGV); only with a terminal
      * @return A command line for AppInfo.create_from_commandline()
      */
-    public static string build_command_line(string command, bool quiet) {
-        // x-terminal-emulator takes the program and its arguments after -e
-        string commandline = quiet ? command : "x-terminal-emulator -e " + command;
+    public static string build_command_line(string command, string[] ? terminal, bool hold = false) {
+        var commandline = new StringBuilder();
+
+        // The program and its arguments follow the terminal's own arguments (-e for most)
+        if (terminal != null) {
+            foreach (unowned string arg in terminal)
+                commandline.append(Shell.quote(arg) + " ");
+            if (hold) {
+                foreach (unowned string arg in HOLD_TERMINAL_ARGV)
+                    commandline.append(Shell.quote(arg) + " ");
+            }
+        }
+        commandline.append(command);
 
         // AppInfo expands % field codes as in a desktop file Exec key; keep literal % signs
-        return commandline.replace("%", "%%");
+        return commandline.str.replace("%", "%%");
     }
 
     /**

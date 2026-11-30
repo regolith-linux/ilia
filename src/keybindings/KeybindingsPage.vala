@@ -268,27 +268,18 @@ namespace Ilia {
          * sway uses each set_from_resource default too.
          */
         private async HashTable<string, string> read_trawl_resources() {
-            var resources = new HashTable<string, string> (str_hash, str_equal);
             try {
                 var bus = yield Bus.get(BusType.SESSION);
                 var reply = yield bus.call(
-                    "org.regolith.Trawl", "/org/regolith/Trawl",
+                    TRAWL_BUS_NAME, TRAWL_OBJECT_PATH,
                     "org.freedesktop.DBus.Properties", "Get",
-                    new Variant("(ss)", "org.regolith.trawl1", "Resources"),
+                    new Variant("(ss)", TRAWL_INTERFACE, "Resources"),
                     new VariantType("(v)"), DBusCallFlags.NO_AUTO_START, 1000, null);
-                Variant all;
-                reply.get("(v)", out all);
-                if (all.is_of_type(new VariantType("a{ss}"))) {
-                    var iter = all.iterator();
-                    string key;
-                    string value;
-                    while (iter.next("{ss}", out key, out value))
-                        resources.insert(key.strip(), value);
-                }
+                return trawl_resources_from_reply(reply);
             } catch (GLib.Error err) {
                 debug("No trawl resources: %s", err.message);
             }
-            return resources;
+            return new HashTable<string, string> (str_hash, str_equal);
         }
 
         /**

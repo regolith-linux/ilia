@@ -344,26 +344,125 @@ public void test_desktop_app_search_text() {
     DirUtils.remove(dir);
 }
 
-public void test_build_command_line() {
-    // A path selected from the list, quoted as one argument: same command line as before
-    assert (Ilia.build_command_line(Shell.quote("/usr/bin/flameshot"), false) == "x-terminal-emulator -e '/usr/bin/flameshot'");
-    assert (Ilia.build_command_line(Shell.quote("/usr/bin/flameshot"), true) == "'/usr/bin/flameshot'");
-
-    // Typed text keeps its arguments, which follow the program after -e (ilia#3)
-    assert (Ilia.build_command_line("flameshot gui", false) == "x-terminal-emulator -e flameshot gui");
-    assert (Ilia.build_command_line("xdg-open .", true) == "xdg-open .");
-
-    // Literal % signs survive AppInfo's field code expansion
-    assert (Ilia.build_command_line("date +%F", true) == "date +%%F");
-
-    // The result parses into the expected arguments
+string parsed_command_line(string command, string[] ? terminal, bool hold = false) {
     string[] argv;
     try {
-        Shell.parse_argv(Ilia.build_command_line("npm docs 'some library'", false), out argv);
+        Shell.parse_argv(Ilia.build_command_line(command, terminal, hold), out argv);
     } catch (ShellError e) {
         assert_not_reached ();
     }
-    assert (string.joinv("|", argv) == "x-terminal-emulator|-e|npm|docs|some library");
+    return string.joinv("|", argv);
+}
+
+public void test_build_command_line() {
+    // A path selected from the list, quoted as one argument, after the terminal and its -e
+    assert (parsed_command_line(Shell.quote("/usr/bin/flameshot"), { "x-terminal-emulator", "-e" })
+            == "x-terminal-emulator|-e|/usr/bin/flameshot");
+    assert (Ilia.build_command_line(Shell.quote("/usr/bin/flameshot"), null) == "'/usr/bin/flameshot'");
+
+    // Typed text keeps its arguments, which follow the program after the terminal (ilia#3)
+    assert (parsed_command_line("flameshot gui", { "xdg-terminal-exec" }) == "xdg-terminal-exec|flameshot|gui");
+    assert (Ilia.build_command_line("xdg-open .", null) == "xdg-open .");
+
+    // A terminal path is one argument, whatever characters it holds
+    assert (parsed_command_line("htop", { "/opt/my term's/bin/term", "-e" }) == "/opt/my term's/bin/term|-e|htop");
+
+    // Literal % signs survive AppInfo's field code expansion
+    assert (Ilia.build_command_line("date +%F", null) == "date +%%F");
+    assert (parsed_command_line("date +%F", { "/opt/100%/term", "-e" }) == "/opt/100%%/term|-e|date|+%%F");
+
+    // The result parses into the expected arguments
+    assert (parsed_command_line("npm docs 'some library'", { "x-terminal-emulator", "-e" })
+            == "x-terminal-emulator|-e|npm|docs|some library");
+
+    // Held open: a shell runs the program and its arguments as words, then waits
+    string held = "/bin/sh|-c|" + Ilia.HOLD_TERMINAL_ARGV[2] + "|sh|";
+    assert (parsed_command_line("date +%F '$HOME'", { "zzterm", "-e" }, true) == "zzterm|-e|" + held + "date|+%%F|$HOME");
+    assert (parsed_command_line("htop", { "xdg-terminal-exec" }, true) == "xdg-terminal-exec|" + held + "htop");
+    // Not without a terminal
+    assert (Ilia.build_command_line("date +%F", null, true) == "date +%%F");
+}
+
+// The held shell runs exactly the words it is given, which no shell expands
+public void test_hold_terminal_runs_words() {
+    string[] argv = Ilia.HOLD_TERMINAL_ARGV;
+    // Without the wait at the end, which lasts until the terminal is closed
+    argv[2] = argv[2].substring(0, argv[2].index_of(";"));
+    foreach (var arg in new string[] { "/bin/echo", "$HOME", "a b", "100%", "`id`", "*" })
+        argv += arg;
+    string output;
+    try {
+        Process.spawn_sync("/", argv, { "PATH=/usr/bin:/bin" }, 0, null, out output);
+    } catch (SpawnError e) {
+        assert_not_reached ();
+    }
+    assert (output == "$HOME a b 100% `id` *\n");
+}
+
+// X resources, looked up by name as i3 reads set_from_resource values
+public void test_x_resource() {
+    string home;
+    try {
+        home = DirUtils.make_tmp("ilia-xrm-XXXXXX");
+    } catch (FileError e) {
+        assert_not_reached ();
+    }
+    string ? old_home = Environment.get_variable("HOME");
+    Environment.set_variable("HOME", home, true);
+    Environment.unset_variable("XENVIRONMENT");
+
+    assert (Ilia.get_x_resource("wm.program.terminal: /usr/bin/zzterm\n", "wm.program.terminal") == "/usr/bin/zzterm");
+    assert (Ilia.get_x_resource("i3-wm.bar.font: x\nwm.program.terminal:\tzzterm\n", "wm.program.terminal") == "zzterm");
+    assert (Ilia.get_x_resource("*terminal: zzterm\n", "wm.program.terminal") == "zzterm");
+    assert (Ilia.get_x_resource("wm.program.terminal: zz term\n", "wm.program.terminal") == "zz term");
+    assert (Ilia.get_x_resource("wm.program.browser: zzweb\n", "wm.program.terminal") == null);
+    assert (Ilia.get_x_resource("", "wm.program.terminal") == null);
+    assert (Ilia.get_x_resource(null, "wm.program.terminal") == null);
+
+    // Without the property, ~/.Xresources
+    string xresources = Path.build_filename(home, ".Xresources");
+    try {
+        FileUtils.set_contents(xresources, "wm.program.terminal: zzfile\n");
+    } catch (FileError e) {
+        assert_not_reached ();
+    }
+    assert (Ilia.get_x_resource(null, "wm.program.terminal") == "zzfile");
+    assert (Ilia.get_x_resource("wm.program.browser: zzweb\n", "wm.program.terminal") == null);
+    FileUtils.remove(xresources);
+    DirUtils.remove(home);
+    if (old_home != null)
+        Environment.set_variable("HOME", old_home, true);
+    else
+        Environment.unset_variable("HOME");
+}
+
+// The resources in a reply from trawl, by name; nothing from a reply of another type
+public void test_trawl_resources_from_reply() {
+    var builder = new VariantBuilder(new VariantType("a{ss}"));
+    builder.add("{ss}", "wm.program.terminal", "zzterm");
+    builder.add("{ss}", " wm.font ", "Sans 9");
+    var resources = Ilia.trawl_resources_from_reply(new Variant("(v)", builder.end()));
+    assert (resources.lookup("wm.program.terminal") == "zzterm");
+    assert (resources.lookup("wm.font") == "Sans 9");
+    assert (resources.size() == 2);
+
+    assert (Ilia.trawl_resources_from_reply(new Variant("(v)", new Variant.string("x"))).size() == 0);
+}
+
+// The program a command line runs, which names its scope: the base name of the first word
+public void test_command_program() {
+    try {
+        assert (Ilia.get_command_program("htop -d 5") == "htop");
+        assert (Ilia.get_command_program(Shell.quote("/usr/local/bin/zz'q x") + " a") == "zz'q x");
+        assert (Ilia.get_command_program("  'two words' $HOME") == "two words");
+    } catch (ShellError e) {
+        assert_not_reached ();
+    }
+    try {
+        Ilia.get_command_program("   ");
+        assert_not_reached ();
+    } catch (ShellError e) {
+    }
 }
 
 // Ctrl+w, Ctrl+b, Ctrl+C and Ctrl+X work in characters, as the entry does, also after non-ASCII text
@@ -448,6 +547,10 @@ public int main (string[] args) {
     Test.add_func ("/test_compare_desktop_apps", test_compare_desktop_apps);
     Test.add_func ("/test_desktop_app_search_text", test_desktop_app_search_text);
     Test.add_func ("/test_build_command_line", test_build_command_line);
+    Test.add_func ("/test_command_program", test_command_program);
+    Test.add_func ("/test_trawl_resources_from_reply", test_trawl_resources_from_reply);
+    Test.add_func ("/test_hold_terminal_runs_words", test_hold_terminal_runs_words);
+    Test.add_func ("/test_x_resource", test_x_resource);
     Test.add_func ("/test_command_dirs", test_command_dirs);
     Test.add_func ("/test_move_path_to", test_move_path_to);
     Test.add_func ("/test_clamp_path_to_rows", test_clamp_path_to_rows);

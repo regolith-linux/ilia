@@ -38,6 +38,7 @@ ilia_sources += files([
     'KeyListenerGuard.vala',
     'atk-util-class.vapi',
     'IconLoader.vala',
+    'InputGrab.vala',
     'InputSourceSwitcher.vala',
     'Util.vala',
     'WmKeys.vala',

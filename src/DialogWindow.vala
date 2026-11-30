@@ -622,13 +622,14 @@ namespace Ilia {
             entry.set_position(previous_word_start(entry.get_text(), entry.get_position()));
         }
 
-        // Give up the keyboard and pointer and hide, and wait until the X server has done so
+        // Hide and give up the keyboard and pointer, and wait until the X server has done so.
+        // Hide first: on X11 the window is never on screen while ilia does not hold them.
         private void release_input() {
+            hide();
             if (seat != null) {
                 seat.ungrab();
                 seat = null;
             }
-            hide();
             get_display().sync();
         }
 

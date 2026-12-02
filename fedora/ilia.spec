@@ -22,6 +22,7 @@ BuildRequires:  pkgconfig(xtst)
 BuildRequires:  vala
 
 Requires:       tinysparql
+Suggests:       switcheroo-control
 
 %description
 Invoke actions upon apps, commands, notifications,
@@ -44,5 +45,5 @@ and keybindings via a simple filterable menu.
 %files -f ilia.files
 
 %changelog
-* Fri Nov 20 2026 Joseph Moon <joemoonmeta@meta.com> - 0.20.1-1
+* Wed Dec 02 2026 Joseph Moon <joemoonmeta@meta.com> - 0.20.1-1
 - Initial Fedora packaging generated from debian/ (Regolith Fedora POC)

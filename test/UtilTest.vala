@@ -431,6 +431,104 @@ public void test_clamp_path_to_rows() {
     assert (path.to_string() == "1");
 }
 
+// A desktop file belongs to the data directory whose applications folder holds it
+public void test_desktop_file_data_dir() {
+    string[] dirs = { "/home/u/.local/share", "/home/u/.local/share/flatpak/exports/share", "/usr/local/share/",
+                      "/usr/share", "", "/var/lib/flatpak/exports/share" };
+
+    assert (Ilia.desktop_file_data_dir("/usr/share/applications/firefox.desktop", dirs) == "/usr/share");
+    // In a subfolder, and with a separator at the end of the listed directory
+    assert (Ilia.desktop_file_data_dir("/usr/share/applications/kde4/kate.desktop", dirs) == "/usr/share");
+    assert (Ilia.desktop_file_data_dir("/usr/local/share/applications/tool.desktop", dirs) == "/usr/local/share");
+    // Nested data directories: the longest one whose applications folder holds the file
+    assert (Ilia.desktop_file_data_dir("/home/u/.local/share/applications/a.desktop", dirs) == "/home/u/.local/share");
+    assert (Ilia.desktop_file_data_dir("/home/u/.local/share/flatpak/exports/share/applications/org.a.A.desktop", dirs)
+            == "/home/u/.local/share/flatpak/exports/share");
+    // Not in an applications folder of any of them
+    assert (Ilia.desktop_file_data_dir("/usr/share/applications-old/a.desktop", dirs) == null);
+    assert (Ilia.desktop_file_data_dir("/opt/app/a.desktop", dirs) == null);
+    assert (Ilia.desktop_file_data_dir("/usr/share/applications/a.desktop", new string[] {}) == null);
+}
+
+// Places have short names; other directories are shown, with the home folder as ~
+public void test_data_dir_label() {
+    string user = "/home/u/.local/share";
+    string home = "/home/u";
+
+    assert (Ilia.data_dir_label("/usr/share", user, home) == "System");
+    assert (Ilia.data_dir_label("/usr/share/", user, home) == "System");
+    assert (Ilia.data_dir_label("/usr/local/share", user, home) == "/usr/local");
+    assert (Ilia.data_dir_label("/home/u/.local/share", user, home) == "~/.local");
+    assert (Ilia.data_dir_label("/var/lib/flatpak/exports/share", user, home) == "Flatpak");
+    assert (Ilia.data_dir_label("/home/u/.local/share/flatpak/exports/share", user, home) == "Flatpak (user)");
+    assert (Ilia.data_dir_label("/var/lib/snapd/desktop", user, home) == "Snap");
+    assert (Ilia.data_dir_label("/opt/suite/share", user, home) == "/opt/suite/share");
+    assert (Ilia.data_dir_label("/home/u/.nix-profile/share", user, home) == "~/.nix-profile/share");
+    // A user data directory elsewhere is shown as it is
+    assert (Ilia.data_dir_label("/home/u/data", "/home/u/data", home) == "~/data");
+    assert (Ilia.data_dir_label("/srv/u-data", "/srv/u-data", home) == "/srv/u-data");
+    // The user's Flatpak installation follows the user data directory
+    assert (Ilia.data_dir_label("/srv/u-data/flatpak/exports/share", "/srv/u-data", home) == "Flatpak (user)");
+    assert (Ilia.data_dir_label("/srv/other/flatpak/exports/share", "/srv/u-data", home) == "Flatpak");
+    // A home folder that is a prefix of another folder's name does not count
+    assert (Ilia.data_dir_label("/home/u2/share", user, home) == "/home/u2/share");
+}
+
+// Only apps that share their name with an app from another place show where they come from
+public void test_apps_needing_origin() {
+    // Unique names: nothing is marked, wherever the apps come from
+    var none = Ilia.apps_needing_origin({ "Firefox", "Files", "Terminal" }, { "/usr/share", "/var/lib/flatpak/exports/share", "/usr/share" });
+    assert (!none[0] && !none[1] && !none[2]);
+
+    // The same name from two places: both are marked, the others not
+    var two = Ilia.apps_needing_origin({ "Firefox", "Files", "Firefox" }, { "/usr/share", "/usr/share", "/var/lib/flatpak/exports/share" });
+    assert (two[0] && !two[1] && two[2]);
+
+    // The same name from the same place: a note would not tell them apart
+    var same = Ilia.apps_needing_origin({ "Settings", "Settings" }, { "/usr/share", "/usr/share" });
+    assert (!same[0] && !same[1]);
+
+    // Three apps of a name, two from one place: all three are marked
+    var three = Ilia.apps_needing_origin({ "Editor", "Editor", "Editor" }, { "/usr/share", "/usr/share", "/home/u/.local/share" });
+    assert (three[0] && three[1] && three[2]);
+
+    // Names compare as filtering folds them, without the spaces around them
+    var folded = Ilia.apps_needing_origin({ "Café", "cafe ", "CAFÉ" }, { "/usr/share", "/var/lib/snapd/desktop", "/usr/share" });
+    assert (folded[0] && folded[1] && folded[2]);
+
+    // An app whose origin is not known is never marked, and does not mark the others
+    var unknown = Ilia.apps_needing_origin({ "Tool", "Tool", "Kit", "Kit" }, { null, "/usr/share", null, "/usr/share" });
+    assert (!unknown[0] && !unknown[1] && !unknown[2] && !unknown[3]);
+
+    assert (Ilia.apps_needing_origin({}, {}).length == 0);
+}
+
+// The row shows the name alone, or with the origin in dimmed, smaller text after it
+public void test_app_row_markup() {
+    assert (Ilia.app_row_markup("Firefox", null) == "Firefox");
+    // Names are not markup
+    assert (Ilia.app_row_markup("R&D <beta>", null) == "R&amp;D &lt;beta&gt;");
+    // The origin is an em space (U+2003) after the name
+    assert (Ilia.app_row_markup("Firefox", "Flatpak") == "Firefox <span size=\"smaller\" alpha=\"55%\">Flatpak</span>");
+    assert (Ilia.app_row_markup("A&B", "~/<odd>") == "A&amp;B <span size=\"smaller\" alpha=\"55%\">~/&lt;odd&gt;</span>");
+
+    // What Pango shows: the name, and the origin after it
+    string text;
+    Pango.AttrList attrs;
+    try {
+        Pango.parse_markup(Ilia.app_row_markup("A&B", "Flatpak (user)"), -1, 0, out attrs, out text, null);
+    } catch (GLib.Error e) {
+        error("%s", e.message);
+    }
+    assert (text == "A&B Flatpak (user)");
+    try {
+        Pango.parse_markup(Ilia.app_row_markup("R&D <beta>", null), -1, 0, out attrs, out text, null);
+    } catch (GLib.Error e) {
+        error("%s", e.message);
+    }
+    assert (text == "R&D <beta>");
+}
+
 public int main (string[] args) {
     Test.init (ref args);
 
@@ -451,6 +549,10 @@ public int main (string[] args) {
     Test.add_func ("/test_command_dirs", test_command_dirs);
     Test.add_func ("/test_move_path_to", test_move_path_to);
     Test.add_func ("/test_clamp_path_to_rows", test_clamp_path_to_rows);
+    Test.add_func ("/test_desktop_file_data_dir", test_desktop_file_data_dir);
+    Test.add_func ("/test_data_dir_label", test_data_dir_label);
+    Test.add_func ("/test_apps_needing_origin", test_apps_needing_origin);
+    Test.add_func ("/test_app_row_markup", test_app_row_markup);
 
     return Test.run ();
 }

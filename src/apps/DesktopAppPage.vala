@@ -3,11 +3,15 @@ using Gtk;
 namespace Ilia {
     class DesktopAppPage : DialogPage, GLib.Object {
         private static GLib.Timer app_timer;
-        private const int ITEM_VIEW_COLUMNS = 4;
+        private const int ITEM_VIEW_COLUMNS = 6;
         private const int ITEM_VIEW_COLUMN_ICON = 0;
         private const int ITEM_VIEW_COLUMN_NAME = 1;
         private const int ITEM_VIEW_COLUMN_MATCH = 2;
         private const int ITEM_VIEW_COLUMN_APPINFO = 3;
+        // What the row shows: the name, and where the app comes from when another app has its name
+        private const int ITEM_VIEW_COLUMN_MARKUP = 4;
+        // The tooltip of such a row, its desktop file; null for other rows
+        private const int ITEM_VIEW_COLUMN_TOOLTIP = 5;
 
         // Number of past launches to store (to determine sort rank)
         private const uint HISTORY_MAX_LEN = 32;
@@ -153,7 +157,8 @@ namespace Ilia {
             hidden_apps = settings.get_strv("hidden-apps");
             match_fields = AppField.NAME | AppField.from_names(settings.get_strv("match-fields"));
 
-            model = new Gtk.ListStore(ITEM_VIEW_COLUMNS, typeof (Gdk.Pixbuf), typeof (string), typeof (AppMatch), typeof (DesktopAppInfo));
+            model = new Gtk.ListStore(ITEM_VIEW_COLUMNS, typeof (Gdk.Pixbuf), typeof (string), typeof (AppMatch), typeof (DesktopAppInfo),
+                                      typeof (string), typeof (string));
 
             filter = new Gtk.TreeModelFilter(model, null);
             filter.set_visible_func(filter_func);
@@ -237,6 +242,8 @@ namespace Ilia {
 
             match.removed = true;
             filter.refilter();
+            // The app it shared its name with may now be the only one
+            update_origins();
             if (filter.iter_n_children(null) > 0) {
                 move_path_to(path, position);
                 clamp_path_to_rows(path, filter);
@@ -273,7 +280,8 @@ namespace Ilia {
             // Create columns
             if (icon_size > 0)
                 item_view.insert_column_with_attributes(-1, "Icon", new CellRendererPixbuf(), "pixbuf", ITEM_VIEW_COLUMN_ICON);
-            item_view.insert_column_with_attributes(-1, "Name", new CellRendererText(), "text", ITEM_VIEW_COLUMN_NAME);
+            item_view.insert_column_with_attributes(-1, "Name", new CellRendererText(), "markup", ITEM_VIEW_COLUMN_MARKUP);
+            item_view.set_tooltip_column(ITEM_VIEW_COLUMN_TOOLTIP);
 
             // Launch app on one click
             item_view.set_activate_on_single_click(true);
@@ -474,6 +482,7 @@ namespace Ilia {
             foreach (AppInfo appinfo in app_list) {
                 read_desktop_file(appinfo as DesktopAppInfo, blank_icon);
             }
+            update_origins();
             debug("Finished loading all apps (%.3f seconds since app start)", app_timer.elapsed());
         }
 
@@ -504,6 +513,55 @@ namespace Ilia {
                         ITEM_VIEW_COLUMN_MATCH, match,
                         ITEM_VIEW_COLUMN_APPINFO, app_info
                     );
+            }
+        }
+
+        /**
+         * Set what each row shows. When an app of the same name comes from another place, for
+         * example the same program installed from the distribution and from Flatpak, the row
+         * shows where it comes from after the name, and its tooltip is the desktop file. Other
+         * rows show only the name. Hidden apps don't count. Only rows that change are set.
+         */
+        private void update_origins() {
+            string[] data_dirs = { Environment.get_user_data_dir() };
+            foreach (var dir in Environment.get_system_data_dirs())
+                data_dirs += dir;
+
+            Gtk.TreeIter[] rows = {};
+            string[] names = {};
+            string ? [] origins = {};
+            Gtk.TreeIter row_iter;
+            for (bool next = model.get_iter_first(out row_iter); next; next = model.iter_next(ref row_iter)) {
+                AppMatch match;
+                DesktopAppInfo app_info;
+                model.@get(row_iter, ITEM_VIEW_COLUMN_MATCH, out match, ITEM_VIEW_COLUMN_APPINFO, out app_info);
+                if (match != null && match.removed)
+                    continue;
+                string ? filename = app_info.get_filename();
+                string ? origin = null;
+                if (filename != null)
+                    origin = desktop_file_data_dir(filename, data_dirs) ?? Path.get_dirname(filename);
+                rows += row_iter;
+                names += app_info.get_name();
+                origins += origin;
+            }
+
+            var shown = apps_needing_origin(names, origins);
+            for (int i = 0; i < rows.length; ++i) {
+                string ? label = null;
+                string ? tooltip = null;
+                DesktopAppInfo app_info;
+                string ? old_markup;
+                string ? old_tooltip;
+                model.@get(rows[i], ITEM_VIEW_COLUMN_APPINFO, out app_info,
+                           ITEM_VIEW_COLUMN_MARKUP, out old_markup, ITEM_VIEW_COLUMN_TOOLTIP, out old_tooltip);
+                if (shown[i]) {
+                    label = Filename.display_name(data_dir_label(origins[i], Environment.get_user_data_dir(), Environment.get_home_dir()));
+                    tooltip = Markup.escape_text(Filename.display_name(app_info.get_filename()));
+                }
+                string markup = app_row_markup(names[i], label);
+                if (markup != old_markup || tooltip != old_tooltip)
+                    model.set(rows[i], ITEM_VIEW_COLUMN_MARKUP, markup, ITEM_VIEW_COLUMN_TOOLTIP, tooltip);
             }
         }
 

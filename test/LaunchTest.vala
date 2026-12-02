@@ -532,9 +532,7 @@ void test_desktop_actions_listed() {
     assert (action_ids(actions) == "new-window,private");
     assert (actions[0].name == "New Window");
     assert (actions[0].exec == "zzgui --new-window %U");
-    assert (actions[0].icon == null);
     assert (actions[1].name == "New Private Window");
-    assert (actions[1].icon == "zz-private");
 
     // Entries without actions
     assert (Ilia.get_desktop_actions(new DesktopAppInfo("zzgui.desktop")).length == 0);
@@ -621,51 +619,54 @@ void test_action_launch_argv() {
     }
 }
 
-// The rows of the apps page that a filter shows, best first: the app and action rows of
-// app_info, matched and ranked as the page does (see DesktopAppPage.filter_func())
+// The rows of the apps page that a filter shows for app_info, matched and ranked as the
+// page does (see DesktopAppPage.filter_func() and best_listed_action()): the app's row, then
+// "> " and the text of each action row listed under it, in the order of the entry; "*" marks
+// the row highlighted when the app comes first. Empty when the app is not listed.
 string shown_rows(DesktopAppInfo app_info, string filter) {
     var app = Ilia.desktop_app_match(app_info, Ilia.AppField.ALL);
-    Ilia.AppMatch[] rows = { app };
-    string[] names = { app_info.get_name() };
+    Ilia.AppMatch[] actions = {};
+    string[] names = {};
     foreach (var action in Ilia.get_desktop_actions(app_info)) {
-        rows += Ilia.desktop_action_match(app, action);
-        names += Ilia.desktop_action_row_name(app_info, action);
+        actions += Ilia.desktop_action_match(app, action);
+        names += Ilia.desktop_action_row_name(action);
     }
 
-    // With a colon: the actions whose names hold the words after it, in the order of the
-    // entry, when the words before it list the app
+    // With a colon: the actions whose names hold the words after it, when the words before
+    // it list the app. Without one: the actions the words name, see AppMatch.for_action().
     string[] program_words, action_words;
-    if (Ilia.split_action_query(filter, out program_words, out action_words)) {
-        app.rank(program_words, false);
-        string[] actions = {};
-        for (int i = 1; i < rows.length; ++i) {
-            if ((program_words.length == 0 || app.tier != Ilia.AppTier.NONE) && rows[i].names_action_with(action_words))
-                actions += names[i];
-        }
-        return string.joinv(" | ", actions);
+    bool colon = Ilia.split_action_query(filter, out program_words, out action_words);
+    var words = colon ? program_words : Ilia.query_words(filter);
+    app.rank(words, false);
+    bool[] listed = new bool[actions.length];
+    bool any_listed = false;
+    for (int i = 0; i < actions.length; ++i) {
+        actions[i].rank(words, false);
+        if (colon)
+            listed[i] = (words.length == 0 || app.tier != Ilia.AppTier.NONE) && actions[i].names_action_with(action_words);
+        else
+            listed[i] = words.length > 0 && actions[i].tier != Ilia.AppTier.NONE;
+        any_listed |= listed[i];
     }
+    if (!any_listed && (colon || (words.length > 0 && app.tier == Ilia.AppTier.NONE)))
+        return "";
 
-    var words = Ilia.query_words(filter);
-
+    // The best of the app, when the words match it, and the listed actions; with a colon, the first action
     var counts = new HashTable<string, int>(str_hash, str_equal);
-    int[] shown = {};
-    for (int i = 0; i < rows.length; ++i) {
-        rows[i].rank(words, false);
-        if (words.length > 0 && rows[i].tier != Ilia.AppTier.NONE)
-            shown += i;
-    }
-    // Insertion sort by the page's comparator
-    for (int i = 1; i < shown.length; ++i) {
-        for (int j = i; j > 0 && Ilia.compare_app_matches(rows[shown[j]], rows[shown[j - 1]], counts) < 0; --j) {
-            int t = shown[j];
-            shown[j] = shown[j - 1];
-            shown[j - 1] = t;
+    Ilia.AppMatch ? best = !colon && app.tier != Ilia.AppTier.NONE ? app : null;
+    int best_index = -1;
+    for (int i = 0; i < actions.length; ++i) {
+        if (listed[i] && (best == null || (!colon && Ilia.compare_app_matches(actions[i], best, counts) < 0))) {
+            best = actions[i];
+            best_index = i;
         }
     }
 
-    string[] result = {};
-    foreach (int i in shown)
-        result += names[i];
+    string[] result = { app_info.get_name() + (best_index < 0 ? "*" : "") };
+    for (int i = 0; i < actions.length; ++i) {
+        if (listed[i])
+            result += "> " + names[i] + (i == best_index ? "*" : "");
+    }
     return string.joinv(" | ", result);
 }
 
@@ -686,23 +687,28 @@ void test_snap_firefox_actions() {
     assert (Ilia.get_desktop_actions(firefox)[1].name == "Nueva ventana privada");
     Environment.unset_variable("LANGUAGE");
 
-    // "private" is also in the app's comment, "Fast and private browser"
-    assert (shown_rows(firefox, "firefox private") == "Firefox: New Private Window | Firefox");
-    assert (shown_rows(firefox, "private") == "Firefox: New Private Window | Firefox");
-    assert (shown_rows(firefox, "firefox") == "Firefox");
-    assert (shown_rows(firefox, "") == "");
-    // Typed without the colon, or as the action name alone, New Window comes before New Private Window
-    assert (shown_rows(firefox, "firefox new window") == "Firefox: New Window | Firefox: New Private Window");
-    assert (shown_rows(firefox, "new window") == "Firefox: New Window | Firefox: New Private Window");
-    // With the colon, the actions whose names hold the words after it, in the order of the entry
-    assert (shown_rows(firefox, "Firefox: New Window") == "Firefox: New Window | Firefox: New Private Window");
-    assert (shown_rows(firefox, "fire:") == "Firefox: New Window | Firefox: New Private Window | Firefox: Open Profile Manager");
-    assert (shown_rows(firefox, ":priv") == "Firefox: New Private Window");
+    // ilia#179: an action row shows the action's own name only; it is listed under its app
+    assert (Ilia.desktop_action_row_name(actions[1]) == "New Private Window");
+
+    // The app's name is matched, though its action rows do not show it. "private" is also in
+    // the app's comment, "Fast and private browser", but the action ranks above the app.
+    assert (shown_rows(firefox, "firefox private") == "Firefox | > New Private Window*");
+    assert (shown_rows(firefox, "private") == "Firefox | > New Private Window*");
+    assert (shown_rows(firefox, "firefox") == "Firefox*");
+    assert (shown_rows(firefox, "") == "Firefox*");
+    // Typed without the colon, or as the action name alone, New Window is highlighted before New Private Window
+    assert (shown_rows(firefox, "firefox new window") == "Firefox | > New Window* | > New Private Window");
+    assert (shown_rows(firefox, "new window") == "Firefox | > New Window* | > New Private Window");
+    // With the colon, the actions whose names hold the words after it, in the order of the
+    // entry, of the apps the words before it list
+    assert (shown_rows(firefox, "Firefox: New Window") == "Firefox | > New Window* | > New Private Window");
+    assert (shown_rows(firefox, "fire:") == "Firefox | > New Window* | > New Private Window | > Open Profile Manager");
+    assert (shown_rows(firefox, ":priv") == "Firefox | > New Private Window*");
     assert (shown_rows(firefox, "fire:firefox") == "");
     assert (shown_rows(firefox, "chromium:") == "");
-    assert (shown_rows(firefox, "firefox new win") == "Firefox: New Window | Firefox: New Private Window");
-    assert (shown_rows(firefox, "firefox new") == "Firefox: New Private Window | Firefox: New Window");
-    assert (shown_rows(firefox, "profile") == "Firefox: Open Profile Manager");
+    assert (shown_rows(firefox, "firefox new win") == "Firefox | > New Window* | > New Private Window");
+    assert (shown_rows(firefox, "firefox new") == "Firefox | > New Window | > New Private Window*");
+    assert (shown_rows(firefox, "profile") == "Firefox | > Open Profile Manager*");
 
     // The private window starts in a scope, without the %u
     try {

@@ -41,6 +41,7 @@ ilia_sources += files([
     'InputSourceSwitcher.vala',
     'Util.vala',
     'WmKeys.vala',
+    'apps/AppLauncher.vala',
     'apps/DesktopAppPage.vala',
     'apps/SwitcherooGpus.vala',
     'help/HelpPage.vala',

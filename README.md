@@ -33,6 +33,10 @@ ilia -p keybindings
 Ilia searches the system-configured `$XDG_DATA_DIRS` with `applications` applied at the end of each path for desktop application files.
 For example, if your system has `$HOME/.local/share` in the set of paths in `$XDG_DATA_DIRS`, the path `$HOME/.local/share/applications/` will be searched for desktop app files.
 
+On a system with two GPUs, apps whose desktop file sets `PrefersNonDefaultGPU=true` (or KDE's `X-KDE-RunOnDiscreteGpu=true`) are started on the GPU that is not the default, usually the discrete one.
+Shift+Enter or Shift+click does the opposite: it starts other apps on that GPU, and apps that prefer it on the default one.
+ilia asks [switcheroo-control](https://gitlab.freedesktop.org/hadess/switcheroo-control) on the system bus which GPUs there are and which environment variables (such as `DRI_PRIME`) select them. Without switcheroo-control, apps start as usual.
+
 ### Text List
 
 The `textlist` page is a bit different than the others pages.
@@ -74,6 +78,8 @@ This page communicates with the [Rofication](https://github.com/regolith-linux/r
 ### Keybindings
 
 This page uses the comment format specified by [Remontoire](https://github.com/regolith-linux/remontoire) and reads the i3 config via it's local socket.
+
+Enter or a click runs the row's binding in the window manager. A row with several keys, such as `<> k j h l`, runs the binding whose key is typed in the filter: `relative j` runs the `j` binding. Keys are typed as the page shows them, in any letter case. When the keys differ only in their modifiers, type those too: `shift enter`. With no key typed, the row's first binding runs.
 
 ## Build
 

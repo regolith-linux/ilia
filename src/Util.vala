@@ -951,4 +951,101 @@ namespace Ilia {
         long start_byte = text.index_of_nth_char(start);
         return text.substring(start_byte, text.index_of_nth_char(end) - start_byte);
     }
+
+    // A directory without the separators at its end, as GLib joins it into desktop file paths
+    private static string trim_dir(string dir) {
+        string trimmed = dir;
+        while (trimmed.length > 1 && trimmed.has_suffix("/"))
+            trimmed = trimmed.substring(0, trimmed.length - 1);
+        return trimmed;
+    }
+
+    /**
+     * The data directory a desktop file was read from: the one of data_dirs whose
+     * applications folder holds the file (the longest, when they nest), or null
+     *
+     * @param data_dirs The user data directory and the system data directories, the
+     *                  directories GLib reads desktop files from
+     */
+    public static string ? desktop_file_data_dir(string filename, string[] data_dirs) {
+        string ? found = null;
+        foreach (var dir in data_dirs) {
+            string data_dir = trim_dir(dir);
+            if (data_dir == "")
+                continue;
+            if (filename.has_prefix(Path.build_filename(data_dir, "applications") + "/")
+                && (found == null || data_dir.length > found.length))
+                found = data_dir;
+        }
+        return found;
+    }
+
+    /**
+     * A short name for the place desktop files of a data directory come from, to tell
+     * apart apps of the same name: "System", "/usr/local", "~/.local", "Flatpak",
+     * "Flatpak (user)", "Snap", or else the directory, with the home folder as "~"
+     */
+    public static string data_dir_label(string data_dir, string user_data_dir, string home_dir) {
+        string dir = trim_dir(data_dir);
+        string home = trim_dir(home_dir);
+        bool in_home = home != "/" && home != "" && dir.has_prefix(home + "/");
+
+        if (dir.has_suffix("/flatpak/exports/share"))
+            return in_home || dir == Path.build_filename(trim_dir(user_data_dir), "flatpak", "exports", "share")
+                   ? "Flatpak (user)" : "Flatpak";
+        if (dir == "/var/lib/snapd/desktop")
+            return "Snap";
+        if (dir == "/usr/share")
+            return "System";
+        if (dir == "/usr/local/share")
+            return "/usr/local";
+        if (dir == trim_dir(user_data_dir) && dir == Path.build_filename(home, ".local", "share"))
+            return "~/.local";
+        if (in_home)
+            return "~" + dir.substring(home.length);
+        return dir;
+    }
+
+    /**
+     * Which apps the list shows where they come from: those that share their name with
+     * another app from a different place. Names compare the way filtering folds them.
+     *
+     * @param names The names of the apps as listed
+     * @param origins Where each app comes from, such as its data directory, or null when
+     *                that is not known; such apps are never marked
+     * @return For each app, whether its origin is shown
+     */
+    public static bool[] apps_needing_origin(string[] names, string ? [] origins) {
+        var first_origin = new HashTable<string, string>(str_hash, str_equal);
+        var mixed = new GenericSet<string>(str_hash, str_equal);
+        var keys = new string[names.length];
+
+        for (int i = 0; i < names.length; ++i) {
+            keys[i] = fold_text(names[i].strip());
+            if (origins[i] == null)
+                continue;
+            string ? first = first_origin.lookup(keys[i]);
+            if (first == null)
+                first_origin.insert(keys[i], origins[i]);
+            else if (first != origins[i])
+                mixed.add(keys[i]);
+        }
+
+        var result = new bool[names.length];
+        for (int i = 0; i < names.length; ++i)
+            result[i] = origins[i] != null && mixed.contains(keys[i]);
+        return result;
+    }
+
+    /**
+     * The Pango markup of an app's row: its name, then, when origin is not null, the
+     * origin in smaller, dimmed text. Without an origin it shows exactly as the plain name.
+     */
+    public static string app_row_markup(string name, string ? origin) {
+        string markup = Markup.escape_text(name);
+        if (origin == null)
+            return markup;
+        // An em space apart; dimmed as GTK's dim-label class does (opacity 0.55)
+        return markup + "\u2003<span size=\"smaller\" alpha=\"55%\">" + Markup.escape_text(origin) + "</span>";
+    }
 }

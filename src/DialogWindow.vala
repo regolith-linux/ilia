@@ -57,6 +57,8 @@ namespace Ilia {
 
         private string wm_name;
         private bool is_wayland;
+        // The submenu path given with -p page/path, as given; null for none
+        private string ? menu_path = null;
 
         // The desktop's layout-switch shortcuts; on X11 ilia switches the layout itself, as its keyboard grab keeps them from the desktop
         private InputSourceSwitcher ? layout_switcher = null;
@@ -90,7 +92,11 @@ namespace Ilia {
             notebook.get_style_context().add_class("notebook");
             notebook.set_tab_pos(PositionType.BOTTOM);
 
-            var focus_page = arg_map.get("-p") ?? "Apps";
+            // A page, or page/entry/... for a submenu of a menu page
+            string page_arg = arg_map.get("-p") ?? "Apps";
+            int slash = page_arg.index_of_char('/');
+            string focus_page = slash < 0 ? page_arg : page_arg.substring(0, slash);
+            menu_path = slash < 0 ? null : page_arg.substring(slash + 1);
             bool all_page_mode = arg_map.contains("-a");
 
             init_pages(arg_map, focus_page, all_page_mode);
@@ -156,12 +162,10 @@ namespace Ilia {
 
                 if ((key.state & Gdk.ModifierType.MOD1_MASK) == Gdk.ModifierType.MOD1_MASK) { // ALT
                     // Enable page nav keybindings in all page mode.
-                    for (int i = 0; i < total_pages; ++i) {
-                        if (dialog_pages[i].get_keybinding() == key.keyval || (dialog_pages[i].get_keybinding() - 32) == key.keyval) {
-                            // Allow both upper/lower case match
-                            notebook.set_current_page(i);
-                            return true;
-                        }
+                    int page = page_of_letter(key.keyval);
+                    if (page >= 0) {
+                        notebook.set_current_page(page);
+                        return true;
                     }
                     if (key.keyval == '+') { // Expand dialog
                         change_size(128);
@@ -267,7 +271,12 @@ namespace Ilia {
                                 dialog_pages[active_page].show();
                             break;
                         case KEY_CODE_RIGHT:
-                        case KEY_CODE_LEFT: // Switch pages
+                        case KEY_CODE_LEFT: // Switch pages; a menu page goes up a level with Alt+Left
+                            if (key.keyval == KEY_CODE_LEFT && (key.state & Gdk.ModifierType.MOD1_MASK) != 0) {
+                                key_handled = dialog_pages[active_page].key_event(key);
+                                if (key_handled)
+                                    break;
+                            }
                             notebook.grab_focus();
                             break;
                         default:            // Pass key event to active page for handling
@@ -347,11 +356,7 @@ namespace Ilia {
             if (alt && !control && !super) {
                 if (key.keyval == KEY_CODE_PLUS || key.keyval == KEY_CODE_MINUS)
                     return true;
-                for (int i = 0; i < total_pages; ++i) {
-                    if (dialog_pages[i].get_keybinding() == key.keyval || (dialog_pages[i].get_keybinding() - 32) == key.keyval)
-                        return true;
-                }
-                return false;
+                return page_of_letter(key.keyval) >= 0;
             }
 
             if (!control && !alt && !super) {
@@ -360,6 +365,17 @@ namespace Ilia {
             }
 
             return false;
+        }
+
+        // The page that Alt and the key selects, upper or lower case, or -1
+        private int page_of_letter(uint keyval) {
+            uint lower = Gdk.keyval_to_lower(keyval);
+            for (int i = 0; i < total_pages; ++i) {
+                char page_key = dialog_pages[i].get_keybinding();
+                if (page_key != 0 && lower == page_key)
+                    return i;
+            }
+            return -1;
         }
 
         // The key of a key event as it is in the first layout
@@ -426,91 +442,181 @@ namespace Ilia {
             }
         }
 
-        private void create_page(string focus_page, HashTable<string, string ?> arg_map) {
-            dialog_pages = new DialogPage[1];
+        // The built-in pages that -a shows; their tabs are ordered by name along with those of the page files
+        private const string[] ALL_PAGES_BUILTIN = { "apps", "terminal", "notifications", "keybindings", "windows", "tracker" };
 
-            switch (focus_page.down()) {
+        // The keybindings and windows pages need i3 or sway; the other built-in pages work under any window manager
+        private bool is_builtin_page_shown(string page_id) {
+            if (page_id == "keybindings" || page_id == "windows")
+                return wm_name == "i3" || wm_name == "sway";
+            return true;
+        }
+
+        private DialogPage ? new_builtin_page(string page_id) {
+            switch (page_id) {
                 case "apps":
-                    dialog_pages[0] = new DesktopAppPage();
-                    dialog_pages[0].initialize.begin(settings, arg_map, entry, this, this.wm_name, this.is_wayland);
-                    break;
+                    return new DesktopAppPage();
                 case "terminal":
-                    dialog_pages[0] = new CommandPage();
-                    dialog_pages[0].initialize.begin(settings, arg_map, entry, this, this.wm_name, this.is_wayland);
-                    break;
+                    return new CommandPage();
                 case "notifications":
-                    dialog_pages[0] = new RoficationPage();
-                    dialog_pages[0].initialize.begin(settings, arg_map, entry, this, this.wm_name, this.is_wayland);
-                    break;
+                    return new RoficationPage();
                 case "keybindings":
-                    dialog_pages[0] = new KeybingingsPage();
-                    dialog_pages[0].initialize.begin(settings, arg_map, entry, this, this.wm_name, this.is_wayland);
-                    break;
+                    return new KeybingingsPage();
                 case "textlist":
-                    dialog_pages[0] = new TextListPage();
-                    dialog_pages[0].initialize.begin(settings, arg_map, entry, this, this.wm_name, this.is_wayland);
-                    break;
+                    return new TextListPage();
                 case "windows":
-                    dialog_pages[0] = new WindowPage();
-                    dialog_pages[0].initialize.begin(settings, arg_map, entry, this, this.wm_name, this.is_wayland);
-                    break;
+                    return new WindowPage();
                 case "tracker":
-                    dialog_pages[0] = new TrackerPage();
-                    dialog_pages[0].initialize.begin(settings, arg_map, entry, this, this.wm_name, this.is_wayland);
-                    break;
+                    return new TrackerPage();
                 default:
-                    stderr.printf("Unknown page type: %s\n", focus_page);
-                    break;
+                    return null;
+            }
+        }
+
+        // A page for a page file, using key as its letter (0 for none); a menu opens at start_path
+        private DialogPage new_file_page(PageFile file, char key, MenuEntry[] ? start_path = null) {
+            switch (file.source) {
+                case PageSource.APPS:
+                    return new PageFileAppsPage(file, key);
+                case PageSource.ENTRIES:
+                    return new PageFileMenuPage(file, key, start_path);
+                default:
+                    return new PageFileTextPage(file, key);
             }
         }
 
         /**
-         * Creates pages for all generally usable pages
+         * The submenus that -p page/path names in a page file; exits if it names none
+         *
+         * @param file The page, or null if it is not a page file
+         * @return null when -p names no submenu
          */
-        private int create_all_pages(HashTable<string, string ?> arg_map, string focus_page, ref uint start_page) {
-            int page_count = 6;
-            dialog_pages = new DialogPage[page_count];
+        private MenuEntry[] ? start_menu(string page_name, PageFile ? file) {
+            if (menu_path == null)
+                return null;
+            MenuEntry[] ? path = file != null ? file.find_menu(menu_path.split("/"), wm_name) : null;
+            if (path == null) {
+                stderr.printf("ilia: page '%s' has no menu '%s'\n", page_name, menu_path);
+                Process.exit(1);
+            }
+            return path;
+        }
 
-            dialog_pages[0] = new DesktopAppPage();
-            dialog_pages[0].initialize.begin(settings, arg_map, entry, this, this.wm_name, this.is_wayland);
-            dialog_pages[1] = new CommandPage();
-            dialog_pages[1].initialize.begin(settings, arg_map, entry, this, this.wm_name, this.is_wayland);
-            dialog_pages[2] = new RoficationPage();
-            dialog_pages[2].initialize.begin(settings, arg_map, entry, this, this.wm_name, this.is_wayland);
-            dialog_pages[3] = new KeybingingsPage();
-            dialog_pages[3].initialize.begin(settings, arg_map, entry, this, this.wm_name, this.is_wayland);
-            dialog_pages[4] = new WindowPage();
-            dialog_pages[4].initialize.begin(settings, arg_map, entry, this, this.wm_name, this.is_wayland);
-            dialog_pages[5] = new TrackerPage();
-            dialog_pages[5].initialize.begin(settings, arg_map, entry, this, this.wm_name, this.is_wayland);
-            // last page, help, will be initialized later in init
+        private DialogPage begin_page(DialogPage page, HashTable<string, string ?> arg_map) {
+            page.initialize.begin(settings, arg_map, entry, this, this.wm_name, this.is_wayland);
+            return page;
+        }
 
-            switch (focus_page.down()) {
-                case "apps":
-                    start_page = 0;
+        // The page exists, but not under this window manager: no window is shown
+        private void exit_page_not_available(string page_name) {
+            stderr.printf("ilia: page '%s' is not available under the current window manager\n", page_name);
+            Process.exit(1);
+        }
+
+        private void create_page(string focus_page, HashTable<string, string ?> arg_map) {
+            dialog_pages = new DialogPage[1];
+            string page_id = focus_page.down();
+
+            if (PageFile.is_builtin_page(page_id)) {
+                if (!is_builtin_page_shown(page_id))
+                    exit_page_not_available(focus_page);
+                // The page files are read, and problems with them reported, whichever page is opened
+                PageFile.load_all();
+                start_menu(focus_page, null);
+                // Null if this build leaves the page out
+                var page = new_builtin_page(page_id);
+                if (page != null)
+                    dialog_pages[0] = begin_page(page, arg_map);
+            } else if (PageFile.is_valid_id(focus_page)) {
+                foreach (var file in PageFile.load_all()) {
+                    if (file.id.ascii_down() != focus_page.ascii_down())
+                        continue;
+                    if (!file.is_shown_under(wm_name))
+                        exit_page_not_available(focus_page);
+                    dialog_pages[0] = begin_page(new_file_page(file, file.key, start_menu(focus_page, file)), arg_map);
                     break;
-                case "terminal":
-                    start_page = 1;
-                    break;
-                case "notifications":
-                    start_page = 2;
-                    break;
-                case "keybindings":
-                    start_page = 3;
-                    break;
-                case "windows":
-                    start_page = 4;
-                    break;
-                case "tracker":
-                    start_page = 5;
-                    break;
-                default:
-                    stderr.printf("Unknown page type: %s\n", focus_page);
-                    start_page = 0;
-                    break;
+                }
             }
 
-            return page_count;
+            if (dialog_pages[0] == null)
+                stderr.printf("Unknown page type: %s\n", focus_page);
+        }
+
+        /**
+         * Creates pages for all generally usable pages: the built-in ones that work under the
+         * window manager and those from page files that are shown under it, in alphabetical
+         * order of their names (see PageFile.tab_order()); the help page comes after them
+         *
+         * Built-in pages keep their letters. A page file's Key is ignored when a built-in page
+         * or a page whose tab comes earlier already uses the letter.
+         */
+        private int create_all_pages(HashTable<string, string ?> arg_map, string focus_page, ref uint start_page) {
+            DialogPage[] pages = {};
+            string[] page_ids = {};
+            string[] names = {};
+            bool[] builtin = {};
+            // The letters taken so far: those of the built-in pages, then of the page files in tab order
+            string used_keys = "";
+
+            foreach (unowned string page_id in ALL_PAGES_BUILTIN) {
+                if (!is_builtin_page_shown(page_id))
+                    continue;
+                var page = new_builtin_page(page_id);
+                pages += page;
+                page_ids += page_id;
+                names += HelpPage.plain_page_name(page.get_name());
+                builtin += true;
+                used_keys += page.get_keybinding().to_string();
+            }
+
+            bool focus_exists = PageFile.is_builtin_page(focus_page);
+            // -p page/path: the page must be a menu shown here, with that submenu
+            PageFile ? focus_file = null;
+            PageFile[] files = {};
+            string[] file_names = {};
+            foreach (var file in PageFile.load_all()) {
+                focus_exists = focus_exists || file.id.ascii_down() == focus_page.ascii_down();
+                if (!file.is_shown_under(wm_name))
+                    continue;
+                if (file.id.ascii_down() == focus_page.ascii_down())
+                    focus_file = file;
+                files += file;
+                file_names += file.name;
+            }
+            MenuEntry[] ? start_path = start_menu(focus_page, focus_file);
+
+            // The page files claim their letters in the order their tabs are shown
+            foreach (int index in PageFile.tab_order(file_names, new bool[file_names.length])) {
+                var file = files[index];
+                char key = file.key;
+                if (key != 0 && used_keys.index_of_char(key) >= 0) {
+                    stderr.printf("ilia: page file '%s': the letter of Key '%c' is already used by another page, ignoring it\n", file.path, key);
+                    key = 0;
+                }
+                if (key != 0)
+                    used_keys += key.to_string();
+
+                pages += new_file_page(file, key, file == focus_file ? start_path : null);
+                page_ids += file.id.ascii_down();
+                names += file.name;
+                builtin += false;
+            }
+
+            // last page, help, will be initialized later in init
+            DialogPage[] ordered = {};
+            start_page = 0;
+            foreach (int index in PageFile.tab_order(names, builtin)) {
+                // Start on the page asked for, if it is shown
+                if (page_ids[index] == focus_page.down())
+                    start_page = ordered.length;
+                ordered += begin_page(pages[index], arg_map);
+            }
+            dialog_pages = ordered;
+
+            if (!focus_exists)
+                stderr.printf("Unknown page type: %s\n", focus_page);
+
+            return ordered.length;
         }
 
         // Resize the dialog, bigger or smaller

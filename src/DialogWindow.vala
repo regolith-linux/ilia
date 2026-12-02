@@ -151,6 +151,11 @@ namespace Ilia {
                     }
                 }
 
+                // A page showing its own text input takes the keys typed into it
+                bool super_held = (key.state & Gdk.ModifierType.SUPER_MASK) != 0;
+                if (key.keyval != KEY_CODE_ESCAPE && !is_super_key(key.keyval) && !super_held && dialog_pages[active_page].take_key(key))
+                    return true;
+
                 if (key_forwarder != null && !is_own_key(key) && key_forwarder.key_pressed(key))
                     return true;
 
@@ -229,8 +234,9 @@ namespace Ilia {
 
                 bool key_handled = false;
                 switch (key.keyval) {
-                        case KEY_CODE_ESCAPE: // Explicit exit
-                            quit();
+                        case KEY_CODE_ESCAPE: // Explicit exit, unless the page has something to cancel
+                            if (!dialog_pages[active_page].cancel())
+                                quit();
                             break;
                         case KEY_CODE_SUPER:
                         case KEY_CODE_SUPER_R: // Explicit exit, unless Super is pressed to complete a held layout-switch shortcut
@@ -295,6 +301,7 @@ namespace Ilia {
 
         public override void show_all() {
             base.show_all();
+            entry.visible = dialog_pages[active_page].has_filter();
             notebook.set_current_page((int) active_page);
             notebook.switch_page.connect(on_page_switch);
         }
@@ -458,6 +465,19 @@ namespace Ilia {
                     dialog_pages[0] = new TrackerPage();
                     dialog_pages[0].initialize.begin(settings, arg_map, entry, this, this.wm_name, this.is_wayland);
                     break;
+                // The quick panels are shown on their own only: with -a they are unknown pages
+                case "wifi":
+                    dialog_pages[0] = new WifiPage();
+                    dialog_pages[0].initialize.begin(settings, arg_map, entry, this, this.wm_name, this.is_wayland);
+                    break;
+                case "bluetooth":
+                    dialog_pages[0] = new BluetoothPage();
+                    dialog_pages[0].initialize.begin(settings, arg_map, entry, this, this.wm_name, this.is_wayland);
+                    break;
+                case "power":
+                    dialog_pages[0] = new PowerPage();
+                    dialog_pages[0].initialize.begin(settings, arg_map, entry, this, this.wm_name, this.is_wayland);
+                    break;
                 default:
                     stderr.printf("Unknown page type: %s\n", focus_page);
                     break;
@@ -553,6 +573,7 @@ namespace Ilia {
             } else {
                 active_page = page_num;
                 entry.set_sensitive(true);
+                entry.visible = dialog_pages[active_page].has_filter();
                 dialog_pages[active_page].on_entry_changed();
             }
             dialog_pages[active_page].show();

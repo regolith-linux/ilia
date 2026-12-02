@@ -289,16 +289,13 @@ namespace Ilia {
         public string name;
         // The Exec key; null when the group has none, which only an app started over the bus may leave out
         public string ? exec;
-        // The Icon key, an icon name or an absolute path; null when the group has none
-        public string ? icon;
         // The place of the action among those get_desktop_actions() lists for the entry, from 0
         public int position;
 
-        public DesktopAction (string id, string name, string ? exec, string ? icon, int position) {
+        public DesktopAction (string id, string name, string ? exec, int position) {
             this.id = id;
             this.name = name;
             this.exec = exec;
-            this.icon = icon;
             this.position = position;
         }
     }
@@ -339,13 +336,12 @@ namespace Ilia {
 
             string ? name = key_file_value(key_file, group, "Name", true);
             string ? exec = key_file_value(key_file, group, "Exec", false);
-            string ? icon = key_file_value(key_file, group, "Icon", true);
             if (name == null || name == "")
                 continue;
             if (!bus_activated && (exec == null || exec.strip() == ""))
                 continue;
 
-            actions += new DesktopAction(id, name, exec, icon != "" ? icon : null, actions.length);
+            actions += new DesktopAction(id, name, exec, actions.length);
         }
         return actions;
     }
@@ -418,9 +414,24 @@ namespace Ilia {
                             string.joinv(" ", app_info.get_keywords()), app_info.get_description(), fields);
     }
 
-    /* The text of the row of a desktop action on the apps page: "App: Action" */
-    public static string desktop_action_row_name(DesktopAppInfo app_info, DesktopAction action) {
-        return app_info.get_name() + ": " + action.name;
+    /**
+     * The text of the row of a desktop action on the apps page: the action's own name. The
+     * row is always shown under the row of its app, so the app name is not repeated; the
+     * filter still matches it, see AppMatch.for_action().
+     */
+    public static string desktop_action_row_name(DesktopAction action) {
+        return action.name;
+    }
+
+    /**
+     * The icon an action row on the apps page shows in place of its app's icon, the same
+     * for every action: a symbolic icon that stands for running something, the first of
+     * these names the theme has. The first is in Adwaita, which GTK falls back to from any
+     * theme.
+     */
+    public static GLib.Icon desktop_action_icon() {
+        string[] names = { "media-playback-start-symbolic", "system-run-symbolic" };
+        return new ThemedIcon.from_names(names);
     }
 
     /**
@@ -989,7 +1000,8 @@ namespace Ilia {
         }
 
         /**
-         * The row of a desktop action of app: its text is "App: Action", its other fields are
+         * The row of a desktop action of app: its text for matching is "App: Action", though
+         * the row shows only the action name under the row of the app; its other fields are
          * the app's, and its launches are counted under <desktop id>#<action id>
          *
          * One word of a filter must occur in the action name and not in the app name, so the

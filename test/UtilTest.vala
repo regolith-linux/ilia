@@ -510,7 +510,8 @@ public void test_action_tiers() {
     assert (ranked_action("rxvt-unicode.desktop", "Rxvt Unicode Terminal", "New", "New Rxvt Unicode Terminal", null, "", "rxvt unicode").tier == Ilia.AppTier.NONE);
     assert (ranked_action("rxvt-unicode.desktop", "Rxvt Unicode Terminal", "New", "New Rxvt Unicode Terminal", null, "", "rxvt new").tier == Ilia.AppTier.WORD_STARTS);
     assert (ranked_action("c.desktop", "Café", "new", "New Café", null, "", "CAFE").tier == Ilia.AppTier.NONE);
-    // The row text is the name: the app part and the action part both count
+    // The text matched is "App: Action", though the row shows only the action, under its
+    // app: the app part and the action part both count
     assert (ranked_action("zz.desktop", "Zzact App", "new", "New Window", null, "", "zzact app: new").tier == Ilia.AppTier.PREFIX);
     // The row text without its colon, or the action name alone, is equal; the row text without its colon is a prefix
     assert (ranked_action("zz.desktop", "Zzact App", "new", "New Window", null, "", "zzact app new window").tier == Ilia.AppTier.EXACT);
@@ -591,6 +592,55 @@ public void test_split_action_query() {
     assert (action_words.length == 0);
 }
 
+// ilia#179: every action row shows the same symbolic icon instead of its app's icon
+// True if a file of the icon, in any size or format, is in dir or under it
+private bool has_icon_file(string dir, string icon_name) {
+    try {
+        var listing = Dir.open(dir);
+        unowned string ? name;
+        while ((name = listing.read_name()) != null) {
+            string child = Path.build_filename(dir, name);
+            if (FileUtils.test(child, FileTest.IS_DIR) && !FileUtils.test(child, FileTest.IS_SYMLINK)) {
+                if (has_icon_file(child, icon_name))
+                    return true;
+            } else if (name.has_prefix(icon_name + ".")) {
+                return true;
+            }
+        }
+    } catch (FileError e) {
+    }
+    return false;
+}
+
+public void test_desktop_action_icon() {
+    var icon = Ilia.desktop_action_icon() as ThemedIcon;
+    assert (icon != null);
+    // The names in order, then the non-symbolic forms GIO adds (get_names() would warn in the
+    // generated C: the binding drops the const)
+    assert (icon.to_string().has_prefix(". GThemedIcon media-playback-start-symbolic system-run-symbolic"));
+
+    // Adwaita, which GTK falls back to from any theme, ships the first: an SVG, or in older
+    // releases also .symbolic.png files
+    string adwaita = "/usr/share/icons/Adwaita";
+    if (!FileUtils.test(adwaita + "/index.theme", FileTest.EXISTS)) {
+        Test.skip("Adwaita is not installed");
+        return;
+    }
+    assert (has_icon_file(adwaita, "media-playback-start-symbolic"));
+
+    // GTK finds it there as a symbolic icon. A build environment without an SVG pixbuf
+    // loader, where GTK skips SVG icons, may find none.
+    var theme = new Gtk.IconTheme();
+    theme.prepend_search_path("/usr/share/icons");
+    theme.set_custom_theme("Adwaita");
+    var info = theme.lookup_by_gicon(icon, 16, 0);
+    if (info != null) {
+        assert (info.get_filename().has_prefix(adwaita + "/"));
+        assert (Path.get_basename(info.get_filename()).has_prefix("media-playback-start-symbolic."));
+        assert (info.is_symbolic());
+    }
+}
+
 public void test_launch_history_key() {
     assert (Ilia.launch_history_key("org.example.App.desktop", null) == "org.example.App.desktop");
     assert (Ilia.launch_history_key("org.example.App.desktop", "new-window") == "org.example.App.desktop#new-window");
@@ -621,6 +671,7 @@ public int main (string[] args) {
     Test.add_func ("/test_action_tiers", test_action_tiers);
     Test.add_func ("/test_names_action_with", test_names_action_with);
     Test.add_func ("/test_split_action_query", test_split_action_query);
+    Test.add_func ("/test_desktop_action_icon", test_desktop_action_icon);
     Test.add_func ("/test_launch_history_key", test_launch_history_key);
 
     return Test.run ();

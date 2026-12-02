@@ -714,6 +714,15 @@ namespace Ilia {
         return newest;
     }
 
+    // Launches recorded in the launch history (the app-launch-counts setting), which ranks the rows of the apps page
+    public const int LAUNCH_HISTORY_MAX_LEN = 32;
+
+    /* Record a launch under key in the launch history, which keeps the newest LAUNCH_HISTORY_MAX_LEN */
+    public static void record_launch(GLib.Settings settings, string key) {
+        string[] history = append_launch_history(settings.get_strv("app-launch-counts"), key, LAUNCH_HISTORY_MAX_LEN);
+        settings.set_strv("app-launch-counts", history);
+    }
+
     /**
      * Build the command line that the commands page launches
      *

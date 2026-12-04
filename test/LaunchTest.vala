@@ -8,11 +8,24 @@ string fixture_dir;
 string bin_with_terminal;
 string bin_without_terminal;
 string bin_apps_only;
+string bin_xdg_configured;
+string bin_xdg_unconfigured;
+string bin_xdg_old;
 
 void write_executable(string dir, string name) {
     var path = Path.build_filename(dir, name);
     try {
         FileUtils.set_contents(path, "#!/bin/sh\nexit 0\n");
+    } catch (FileError e) {
+        error("%s", e.message);
+    }
+    FileUtils.chmod(path, 0755);
+}
+
+void write_script(string dir, string name, string script) {
+    var path = Path.build_filename(dir, name);
+    try {
+        FileUtils.set_contents(path, script);
     } catch (FileError e) {
         error("%s", e.message);
     }
@@ -66,11 +79,17 @@ void setup_fixtures() {
                        "[Desktop Entry]\nType=Application\nName=Zz No Exec\nDBusActivatable=true\n");
 
     // PATH variants: with systemd-run and x-terminal-emulator, with systemd-run only,
-    // and with neither. GIO ignores entries whose Exec program is not in PATH.
+    // and with neither; with x-terminal-emulator and an xdg-terminal-exec that has a
+    // terminal to offer, none, or one too old for --print-id. GIO ignores entries whose
+    // Exec program is not in PATH.
     bin_with_terminal = Path.build_filename(fixture_dir, "bin1");
     bin_without_terminal = Path.build_filename(fixture_dir, "bin2");
     bin_apps_only = Path.build_filename(fixture_dir, "bin3");
-    foreach (var dir in new string[] { bin_with_terminal, bin_without_terminal, bin_apps_only }) {
+    bin_xdg_configured = Path.build_filename(fixture_dir, "bin4");
+    bin_xdg_unconfigured = Path.build_filename(fixture_dir, "bin5");
+    bin_xdg_old = Path.build_filename(fixture_dir, "bin6");
+    foreach (var dir in new string[] { bin_with_terminal, bin_without_terminal, bin_apps_only,
+                                       bin_xdg_configured, bin_xdg_unconfigured, bin_xdg_old }) {
         DirUtils.create(dir, 0755);
         foreach (var app in new string[] { "ranger", "htop", "zzgui" })
             write_executable(dir, app);
@@ -78,6 +97,16 @@ void setup_fixtures() {
     write_executable(bin_with_terminal, "systemd-run");
     write_executable(bin_with_terminal, "x-terminal-emulator");
     write_executable(bin_without_terminal, "systemd-run");
+    foreach (var dir in new string[] { bin_xdg_configured, bin_xdg_unconfigured, bin_xdg_old })
+        write_executable(dir, "x-terminal-emulator");
+    // xdg-terminal-exec --print-id fails when it has no terminal to offer
+    write_script(bin_xdg_configured, "xdg-terminal-exec",
+                 "#!/bin/sh\n[ \"$1\" = --print-id ] && echo zzterm.desktop\nexit 0\n");
+    write_script(bin_xdg_unconfigured, "xdg-terminal-exec", "#!/bin/sh\nexit 1\n");
+    // An old xdg-terminal-exec without --print-id runs it in a terminal, which needs a display
+    write_script(bin_xdg_old, "xdg-terminal-exec", "#!/bin/sh\n[ -n \"$DISPLAY$WAYLAND_DISPLAY\" ]\n");
+    write_script(bin_apps_only, "zznoexec", "#!/bin/sh\nexit 0\n");
+    FileUtils.chmod(Path.build_filename(bin_apps_only, "zznoexec"), 0644);
 
     // Must be set before GIO first scans the application directories
     Environment.set_variable("XDG_DATA_HOME", fixture_dir, true);
@@ -93,7 +122,8 @@ DesktopAppInfo app_info_for(string desktop_id, string path) {
 
 string[] launch_argv_for(string desktop_id, string path) {
     try {
-        return Ilia.get_desktop_launch_argv(app_info_for(desktop_id, path));
+        var app_info = app_info_for(desktop_id, path);
+        return Ilia.get_desktop_launch_argv(app_info, Ilia.get_terminal_argv());
     } catch (Error e) {
         error("%s", e.message);
     }
@@ -140,8 +170,82 @@ void test_gui_app_in_scope() {
 
 // Without systemd-run the command is started directly, in the terminal for Terminal=true
 void test_app_without_systemd_run() {
-    assert_argv(launch_argv_for("zzterm.desktop", bin_apps_only), { "x-terminal-emulator", "-e", "ranger" });
+    Environment.set_variable("TERMINAL", "htop", true);
+    assert_argv(launch_argv_for("zzterm.desktop", bin_apps_only),
+                { Path.build_filename(bin_apps_only, "htop"), "-e", "ranger" });
+    Environment.unset_variable("TERMINAL");
+    assert_argv(launch_argv_for("zzterm.desktop", bin_xdg_configured), { "xdg-terminal-exec", "ranger" });
     assert_argv(launch_argv_for("zzgui.desktop", bin_apps_only), { "zzgui", "--new-window" });
+}
+
+// The terminal is the one TERMINAL names, else the one xdg-terminal-exec offers, else
+// x-terminal-emulator; else there is none, and GLib is left to pick one. (Without a
+// display there is no terminal from the session.)
+void test_terminal_order() {
+    Environment.set_variable("PATH", bin_xdg_configured, true);
+    Environment.set_variable("TERMINAL", "htop", true);
+    assert_argv(Ilia.get_terminal_argv(), { Path.build_filename(bin_xdg_configured, "htop"), "-e" });
+    Environment.set_variable("TERMINAL", Path.build_filename(bin_apps_only, "ranger"), true);
+    assert_argv(Ilia.get_terminal_argv(), { Path.build_filename(bin_apps_only, "ranger"), "-e" });
+    Environment.unset_variable("TERMINAL");
+    assert_argv(Ilia.get_terminal_argv(), { "xdg-terminal-exec" });
+
+    // xdg-terminal-exec with no terminal to offer is passed over
+    Environment.set_variable("PATH", bin_xdg_unconfigured, true);
+    assert_argv(Ilia.get_terminal_argv(), { "x-terminal-emulator", "-e" });
+    Environment.set_variable("PATH", bin_with_terminal, true);
+    assert_argv(Ilia.get_terminal_argv(), { "x-terminal-emulator", "-e" });
+
+    // So is one too old to know --print-id: it is asked without a display, so the
+    // terminal it would open to run "--print-id" cannot show up
+    Environment.set_variable("PATH", bin_xdg_old, true);
+    Environment.set_variable("DISPLAY", ":99", true);
+    Environment.set_variable("WAYLAND_DISPLAY", "wayland-99", true);
+    assert_argv(Ilia.get_terminal_argv_for(null), { "x-terminal-emulator", "-e" });
+    Environment.unset_variable("DISPLAY");
+    Environment.unset_variable("WAYLAND_DISPLAY");
+
+    Environment.set_variable("PATH", bin_without_terminal, true);
+    assert (Ilia.get_terminal_argv() == null);
+}
+
+// The terminal the session opens (wm.program.terminal) comes after TERMINAL, and before
+// xdg-terminal-exec and x-terminal-emulator; one that names no executable file is ignored
+void test_session_terminal_order() {
+    Environment.set_variable("PATH", bin_xdg_configured, true);
+    Environment.set_variable("TERMINAL", "htop", true);
+    assert_argv(Ilia.get_terminal_argv_for("ranger"), { Path.build_filename(bin_xdg_configured, "htop"), "-e" });
+    Environment.unset_variable("TERMINAL");
+    assert_argv(Ilia.get_terminal_argv_for("ranger"), { Path.build_filename(bin_xdg_configured, "ranger"), "-e" });
+    assert_argv(Ilia.get_terminal_argv_for(Path.build_filename(bin_apps_only, "zzgui")),
+                { Path.build_filename(bin_apps_only, "zzgui"), "-e" });
+    Environment.set_variable("TERMINAL", "zzabsent", true);
+    assert_argv(Ilia.get_terminal_argv_for("ranger"), { Path.build_filename(bin_xdg_configured, "ranger"), "-e" });
+    Environment.unset_variable("TERMINAL");
+
+    foreach (var value in new string[] { "", "zzabsent", "ranger -e", bin_apps_only, "bin3/htop",
+                                         Path.build_filename(bin_apps_only, "zznoexec") }) {
+        assert_argv(Ilia.get_terminal_argv_for(value), { "xdg-terminal-exec" });
+    }
+    assert_argv(Ilia.get_terminal_argv_for(null), { "xdg-terminal-exec" });
+
+    Environment.set_variable("PATH", bin_with_terminal, true);
+    assert_argv(Ilia.get_terminal_argv_for("ranger"), { Path.build_filename(bin_with_terminal, "ranger"), "-e" });
+    assert_argv(Ilia.get_terminal_argv_for("zzabsent"), { "x-terminal-emulator", "-e" });
+}
+
+// A TERMINAL that names no executable file is ignored as a whole
+void test_terminal_variable_ignored() {
+    Environment.set_variable("PATH", bin_apps_only, true);
+    foreach (var value in new string[] { "", "zzabsent", "htop -e", Path.build_filename(bin_apps_only, "htop") + " -e",
+                                         "zznoexec", Path.build_filename(bin_apps_only, "zznoexec"),
+                                         bin_apps_only, "bin3/htop" }) {
+        Environment.set_variable("TERMINAL", value, true);
+        if (Ilia.get_terminal_from_environment() != null)
+            error("TERMINAL=%s was taken", value);
+        assert (Ilia.get_terminal_argv() == null);
+    }
+    Environment.unset_variable("TERMINAL");
 }
 
 // Field codes, with the name in the user's language
@@ -334,6 +438,25 @@ void test_command_line_without_systemd_run() {
     }
 }
 
+// A command line run in a terminal is scoped after its program, not the terminal
+void test_terminal_command_line_in_scope() {
+    Environment.set_variable("PATH", bin_with_terminal, true);
+    try {
+        string command = Shell.quote(Path.build_filename(bin_with_terminal, "zzgui")) + " a\\ b 100%";
+        var commandline = Ilia.build_command_line(command, Ilia.get_terminal_argv());
+        var app_info = AppInfo.create_from_commandline(commandline, null, AppInfoCreateFlags.NONE);
+        string[] argv;
+        Shell.parse_argv(Ilia.get_runner_app_info(app_info, Ilia.get_command_program(command)).get_commandline(), out argv);
+        string[] scoped = {};
+        foreach (var arg in scoped_command(argv, "zzgui"))
+            if (arg != "%f")
+                scoped += arg;
+        assert_argv(scoped, { "x-terminal-emulator", "-e", Path.build_filename(bin_with_terminal, "zzgui"), "a b", "100%%" });
+    } catch (Error e) {
+        error("%s", e.message);
+    }
+}
+
 // The terminal and commands pages launch command lines, which have no desktop
 // id: the scope is named after the program, with no critical logged
 void test_command_line_in_scope() {
@@ -356,12 +479,16 @@ void test_command_line_in_scope() {
 public int main(string[] args) {
     setup_fixtures(); // before Test.init(), which caches the XDG directories
     Environment.unset_variable("LANGUAGE");
+    Environment.unset_variable("TERMINAL");
     Environment.set_variable("LC_ALL", "C.UTF-8", true);
     Test.init(ref args);
 
     Test.add_func("/launch/terminal_app_in_scope", test_terminal_app_in_scope);
     Test.add_func("/launch/gui_app_in_scope", test_gui_app_in_scope);
     Test.add_func("/launch/app_without_systemd_run", test_app_without_systemd_run);
+    Test.add_func("/launch/terminal_order", test_terminal_order);
+    Test.add_func("/launch/terminal_variable_ignored", test_terminal_variable_ignored);
+    Test.add_func("/launch/session_terminal_order", test_session_terminal_order);
     Test.add_func("/launch/field_codes", test_field_codes);
     Test.add_func("/launch/literal_values", test_literal_values);
     Test.add_func("/launch/quoting", test_quoting);
@@ -373,6 +500,7 @@ public int main(string[] args) {
     Test.add_func("/launch/gpu_state", test_gpu_state);
     Test.add_func("/launch/command_line_without_systemd_run", test_command_line_without_systemd_run);
     Test.add_func("/launch/command_line_in_scope", test_command_line_in_scope);
+    Test.add_func("/launch/terminal_command_line_in_scope", test_terminal_command_line_in_scope);
 
     return Test.run();
 }

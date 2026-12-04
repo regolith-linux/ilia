@@ -37,6 +37,18 @@ On a system with two GPUs, apps whose desktop file sets `PrefersNonDefaultGPU=tr
 Shift+Enter or Shift+click does the opposite: it starts other apps on that GPU, and apps that prefer it on the default one.
 ilia asks [switcheroo-control](https://gitlab.freedesktop.org/hadess/switcheroo-control) on the system bus which GPUs there are and which environment variables (such as `DRI_PRIME`) select them. Without switcheroo-control, apps start as usual.
 
+### System Commands
+
+The `terminal` page runs the selected command, or the command line typed in the filter box, in a terminal. Shift+Enter keeps the terminal open once the command ends, so its output stays on screen. With `-q` the command runs without a terminal.
+
+Commands, and apps whose desktop file sets `Terminal=true`, use the first terminal found of:
+
+1. `$TERMINAL`, when it is a command on `PATH` or the absolute path of an executable, run as `$TERMINAL -e <command>`;
+2. the `wm.program.terminal` resource that Regolith's terminal keybinding launches, under the same conditions;
+3. [xdg-terminal-exec](https://github.com/Vladimir-csp/xdg-terminal-exec), when it has a terminal configured;
+4. `x-terminal-emulator` (Debian and Ubuntu);
+5. the terminal GLib picks, outside a systemd scope (Shift+Enter then cannot keep it open).
+
 ### Text List
 
 The `textlist` page is a bit different than the others pages.

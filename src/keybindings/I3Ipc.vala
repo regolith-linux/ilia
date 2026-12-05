@@ -588,17 +588,94 @@ namespace Ilia {
         public IPCClient (string wm_name) throws GLib.Error {
             this.wm_name = wm_name;
             // sway is detected from SWAYSOCK; it sets I3SOCK too, but only for the programs it starts
-            var socket_path = Environment.get_variable(wm_name == "sway" ? "SWAYSOCK" : "I3SOCK");
-            if (socket_path == null)
+            string[] socket_paths = {};
+            if (wm_name == "sway") {
+                var sway_sock = Environment.get_variable("SWAYSOCK");
+                if (sway_sock != null)
+                    socket_paths += sway_sock;
+            } else {
+                socket_paths = i3_socket_paths();
+            }
+            if (socket_paths.length == 0)
                 throw new IOError.NOT_FOUND("No IPC socket for window manager %s", wm_name);
 
-            var socketAddress = new UnixSocketAddress(socket_path);
+            socket = connect_first(socket_paths);
+        }
 
-            socket = new Socket(SocketFamily.UNIX, SocketType.STREAM, SocketProtocol.DEFAULT);
-            assert(socket != null);
+        /**
+         * Where i3 may listen, in the order to try: the I3SOCK environment variable, then the
+         * I3_SOCKET_PATH property of the X root window, which is what i3-msg reads when I3SOCK
+         * is not set. i3 sets I3SOCK only for the programs it starts, so an ilia started by a
+         * program that was running before i3 (a GNOME custom shortcut, a terminal opened
+         * earlier) has only the property, and one started before i3 was started again may
+         * have a stale I3SOCK. Empty when neither is set.
+         */
+        public static string[] i3_socket_paths() {
+            string[] paths = {};
+            var from_environment = Environment.get_variable("I3SOCK");
+            if (from_environment != null && from_environment != "")
+                paths += from_environment;
+            var from_root_window = read_i3_socket_path_property();
+            if (from_root_window != null && from_root_window != "" && from_root_window != from_environment)
+                paths += from_root_window;
+            return paths;
+        }
 
-            socket.connect(socketAddress);
-            socket.set_blocking(true);
+        /**
+         * Whether i3 takes a connection at one of i3_socket_paths(). The root window property
+         * outlives an i3 that has gone, so its being set alone does not tell that i3 runs.
+         */
+        public static bool i3_reachable() {
+            try {
+                connect_first(i3_socket_paths()).close();
+                return true;
+            } catch (GLib.Error e) {
+                return false;
+            }
+        }
+
+        // The I3_SOCKET_PATH property of the default root window, or null outside X11 or without one
+        private static string ? read_i3_socket_path_property() {
+            var x11_display = Gdk.Display.get_default() as Gdk.X11.Display;
+            if (x11_display == null)
+                return null;
+
+            unowned X.Display xdisplay = x11_display.get_xdisplay();
+            X.Atom property = xdisplay.intern_atom("I3_SOCKET_PATH", true);
+            if (property == X.None)
+                return null; // no window manager ever set it on this display
+
+            X.Atom actual_type;
+            int actual_format;
+            ulong nitems, bytes_after;
+            void * data = null;
+            xdisplay.get_window_property(xdisplay.default_root_window(), property, 0, 1024, false, X.ANY_PROPERTY_TYPE,
+                                         out actual_type, out actual_format, out nitems, out bytes_after, out data);
+            string ? path = null;
+            if (data != null) {
+                if (actual_format == 8 && bytes_after == 0)
+                    path = ((string) data).substring(0, (long) nitems);
+                X.free(data);
+            }
+            return path;
+        }
+
+        // A socket connected to the first of paths that takes a connection; else the error of the first
+        internal static Socket connect_first(string[] paths) throws GLib.Error {
+            GLib.Error ? first_error = null;
+            foreach (unowned string path in paths) {
+                try {
+                    var socket = new Socket(SocketFamily.UNIX, SocketType.STREAM, SocketProtocol.DEFAULT);
+                    socket.connect(new UnixSocketAddress(path));
+                    socket.set_blocking(true);
+                    return socket;
+                } catch (GLib.Error e) {
+                    debug("No window manager at %s: %s", path, e.message);
+                    if (first_error == null)
+                        first_error = e;
+                }
+            }
+            throw first_error ?? new IOError.NOT_FOUND("No IPC socket to connect to");
         }
 
         ~IPCClient () {

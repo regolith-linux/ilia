@@ -25,6 +25,9 @@ namespace Ilia {
         // Active icon theme
         private Gtk.IconTheme icon_theme;
 
+        // The desktop entries of the windows, while load_windows() runs
+        private WindowAppMatcher ? window_apps = null;
+
         private int icon_size;
 
         private Gtk.TreePath path;
@@ -187,7 +190,9 @@ namespace Ilia {
 
                 if (node != null) {
                     icon_theme = Gtk.IconTheme.get_default();
+                    window_apps = new WindowAppMatcher();
                     traverse_nodes(node);
+                    window_apps = null;
                 }
             } catch (GLib.Error err) {
                 // TODO consistent error handling
@@ -197,7 +202,17 @@ namespace Ilia {
 
         private void traverse_nodes(TreeReply node) {
             if (navigable_window(node, is_wayland)) {
-                Gdk.Pixbuf pixbuf = load_icon_from_app_name(icon_theme, icon_app_name(node), icon_size);
+                Gdk.Pixbuf ? pixbuf = null;
+                if (icon_size > 0) {
+                    var properties = node.windowProperties;
+                    var app_info = window_apps.find(node.app_id, properties != null ? properties.clazz : null,
+                                                    properties != null ? properties.instance : null);
+                    if (app_info != null)
+                        pixbuf = load_icon_from_info(icon_theme, app_info, icon_size);
+                }
+                // No entry of its own, or its icon cannot be loaded: search the entries by name
+                if (pixbuf == null)
+                    pixbuf = load_icon_from_app_name(icon_theme, icon_app_name(node), icon_size);
                 if (pixbuf == null) // the app has no icon, or it cannot be loaded
                     pixbuf = load_icon_from_name(icon_theme, "application-x-executable", icon_size);
 

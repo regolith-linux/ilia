@@ -257,10 +257,28 @@ namespace Ilia {
             send_all(socket, cmd);
         }
 
+        // Use only for an app name that app_name_survives_request() accepts
         public void delete_notification_by_app(string app) throws GLib.Error {
             var socket = open_socket(socket_addr);
 
             send_all(socket, "dela:" + app + "\n");
+        }
+
+        /**
+         * Whether the daemon reads app back unchanged from a delete_notification_by_app()
+         * request. It takes the request up to the first line break and strips white space
+         * from both ends, so a name with a line break inside, or with white space or a
+         * control character at either end, would reach it as another name; delete those
+         * notifications by id instead.
+         */
+        public static bool app_name_survives_request(string app) {
+            if ("\n" in app || "\r" in app)
+                return false;
+            if (app.length == 0)
+                return true;
+            unichar first = app.get_char(0);
+            unichar last = app.get_char(app.index_of_nth_char(app.char_count() - 1));
+            return !(first.isspace() || first.iscntrl() || last.isspace() || last.iscntrl());
         }
 
         // Send all of message and close the socket; sending only part of it is an error

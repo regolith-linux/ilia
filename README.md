@@ -87,6 +87,8 @@ gsettings reset org.regolith-linux.ilia window-width
 
 This page communicates with the [Rofication](https://github.com/regolith-linux/regolith-rofication) daemon for managing desktop notifications.
 
+Delete removes the highlighted notification, Shift+Delete every notification on show, and Ctrl+Delete every notification of the highlighted notification's app, including those the filter hides.
+
 ### Keybindings
 
 This page uses the comment format specified by [Remontoire](https://github.com/regolith-linux/remontoire) and reads the i3 config via it's local socket.

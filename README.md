@@ -33,6 +33,8 @@ ilia -p keybindings
 Ilia searches the system-configured `$XDG_DATA_DIRS` with `applications` applied at the end of each path for desktop application files.
 For example, if your system has `$HOME/.local/share` in the set of paths in `$XDG_DATA_DIRS`, the path `$HOME/.local/share/applications/` will be searched for desktop app files.
 
+When apps with the same name come from different places, for example an app installed both from the distribution and from Flatpak, each of their rows shows where it comes from in dimmed text after the name (`System`, `/usr/local`, `~/.local`, `Flatpak`, `Flatpak (user)`, `Snap`, or the data directory), and the row's tooltip shows its desktop file. Rows of apps with a unique name show only the name.
+
 On a system with two GPUs, apps whose desktop file sets `PrefersNonDefaultGPU=true` (or KDE's `X-KDE-RunOnDiscreteGpu=true`) are started on the GPU that is not the default, usually the discrete one.
 Shift+Enter or Shift+click does the opposite: it starts other apps on that GPU, and apps that prefer it on the default one.
 ilia asks [switcheroo-control](https://gitlab.freedesktop.org/hadess/switcheroo-control) on the system bus which GPUs there are and which environment variables (such as `DRI_PRIME`) select them. Without switcheroo-control, apps start as usual.

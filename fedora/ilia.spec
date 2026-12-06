@@ -43,7 +43,8 @@ and keybindings via a simple filterable menu.
    | sort -u | sed -E 's|^(/etc/.*)$|%config(noreplace) \1|') > ilia.files
 
 %files -f ilia.files
+%dir /usr/share/ilia
 
 %changelog
-* Wed Dec 02 2026 Joseph Moon <joemoonmeta@meta.com> - 0.20.1-1
+* Sat Dec 05 2026 Joseph Moon <joemoonmeta@meta.com> - 0.20.1-1
 - Initial Fedora packaging generated from debian/ (Regolith Fedora POC)

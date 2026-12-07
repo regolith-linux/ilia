@@ -10,6 +10,8 @@ Source0:        %{name}-%{version}.tar.gz
 BuildRequires:  make
 BuildRequires:  meson
 BuildRequires:  gcc
+BuildRequires:  xorg-x11-server-Xvfb
+BuildRequires:  xorg-x11-xauth
 BuildRequires:  gettext
 BuildRequires:  intltool
 BuildRequires:  pkgconfig(gee-0.8)
@@ -35,6 +37,9 @@ and keybindings via a simple filterable menu.
 %set_build_flags
 %make_build -f fedora/Makefile build MESON_FLAGS="--buildtype=plain"
 
+%check
+make -f fedora/Makefile check
+
 %install
 %make_install -f fedora/Makefile PREFIX=%{_prefix} LIBDIR=%{_libdir} SYSCONFDIR=%{_sysconfdir}
 # single-binary compiled package: own everything the build installed
@@ -46,5 +51,5 @@ and keybindings via a simple filterable menu.
 %dir /usr/share/ilia
 
 %changelog
-* Sat Dec 05 2026 Joseph Moon <joemoonmeta@meta.com> - 0.20.1-1
+* Mon Dec 07 2026 Joseph Moon <joemoonmeta@meta.com> - 0.20.1-1
 - Initial Fedora packaging generated from debian/ (Regolith Fedora POC)

@@ -27,7 +27,7 @@ build:
 
 .PHONY: check
 check:
-	@echo 'no upstream tests'
+	xvfb-run -a -s '-screen 0 1280x1024x24 -nolisten tcp' meson test -C $(BUILDDIR) --print-errorlogs
 
 .PHONY: install-stage
 install-stage:

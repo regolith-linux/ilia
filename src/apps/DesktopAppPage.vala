@@ -3,7 +3,7 @@ using Gtk;
 namespace Ilia {
     class DesktopAppPage : DialogPage, GLib.Object {
         private static GLib.Timer app_timer;
-        private const int ITEM_VIEW_COLUMNS = 6;
+        private const int ITEM_VIEW_COLUMNS = 7;
         private const int ITEM_VIEW_COLUMN_ICON = 0;
         private const int ITEM_VIEW_COLUMN_NAME = 1;
         private const int ITEM_VIEW_COLUMN_MATCH = 2;
@@ -12,6 +12,17 @@ namespace Ilia {
         private const int ITEM_VIEW_COLUMN_MARKUP = 4;
         // The tooltip of such a row, its desktop file; null for other rows
         private const int ITEM_VIEW_COLUMN_TOOLTIP = 5;
+        // The desktop action of the row, null for the row of the app itself
+        private const int ITEM_VIEW_COLUMN_ACTION = 6;
+
+        // Marks the rows of the apps whose actions Right shows
+        private const string ACTIONS_CUE = "›";
+        // How far the names of action rows are set in, in pixels
+        private const int ACTION_INDENT = 24;
+        // Drawn in the icon column of every action row, see desktop_action_icon()
+        private GLib.Icon action_icon = desktop_action_icon();
+        // Set while sync_expanded_rows() opens and closes rows
+        private bool syncing_rows = false;
 
         // Number of past launches to store (to determine sort rank)
         private const uint HISTORY_MAX_LEN = 32;
@@ -22,15 +33,18 @@ namespace Ilia {
         // The message bus itself, which starts apps from their service files
         private const string DBUS_NAME = "org.freedesktop.DBus";
         private const string DBUS_PATH = "/org/freedesktop/DBus";
-        // Time a running app has to answer an activation request before the page closes
+        // Time an app has to answer an activation request before the page closes
         private const int ACTIVATE_TIMEOUT_MS = 3000;
         // Longest a launch waits for the GPU information, from the key press or click
         private const int GPU_INFO_TIMEOUT_MS = 2000;
 
         // The widget to display list of available options
         private Gtk.TreeView item_view;
-        // Model for selections
-        private Gtk.ListStore model;
+        // Shows the cue on the rows of apps with actions
+        private Gtk.TreeViewColumn cue_column;
+        // Model for selections: the apps, each with its actions under it. An action row is
+        // only ever shown under the row of its app, see filter_func() and sync_expanded_rows().
+        private Gtk.TreeStore model;
         // Access state from model
         private Gtk.TreeIter iter;
         // View on model of filtered elements
@@ -62,9 +76,16 @@ namespace Ilia {
         // The fields of an app that filtering uses: the name and those in match-fields
         private AppField match_fields;
 
-        // The filter text the rows were last ranked for, and its words
+        // The filter text the rows were last ranked for, and its words; for a filter with a
+        // colon, the words before the first colon, which the apps are ranked for
         private string ? ranked_text = null;
         private string[] ranked_words = {};
+        // For a filter with a colon, the words after the first colon, which the names of the
+        // listed actions hold; null for a filter without a colon
+        private string[] ? action_words = null;
+
+        // The app whose actions are shown under its row (Right), or null
+        private DesktopAppInfo ? expanded_app = null;
 
         private Gtk.Widget root_widget;
 
@@ -76,6 +97,8 @@ namespace Ilia {
         private static bool prefetch_started = false;
         private static bool prefetch_done = false;
         private static GLib.List<AppInfo> ? prefetched_apps = null;
+        // The actions of the entries by desktop ID, read on the same thread (that reads the files again)
+        private static HashTable<string, GenericArray<DesktopAction> > ? prefetched_actions = null;
         private static SourceFunc ? prefetch_waiter = null;
 
         // Set once the desktop files are in the model
@@ -101,8 +124,10 @@ namespace Ilia {
             GLib.Vfs.get_default();
             new Thread<void *>("ilia-apps", () => {
                 var list = AppInfo.get_all();
+                var actions = read_actions(list);
                 Idle.add(() => {
                     prefetched_apps = (owned) list;
+                    prefetched_actions = actions;
                     prefetch_done = true;
                     if (prefetch_waiter != null) {
                         var waiter = (owned) prefetch_waiter;
@@ -112,6 +137,22 @@ namespace Ilia {
                 }, Priority.HIGH);
                 return null;
             });
+        }
+
+        private static HashTable<string, GenericArray<DesktopAction> > read_actions(GLib.List<AppInfo> app_list) {
+            var actions = new HashTable<string, GenericArray<DesktopAction> >(str_hash, str_equal);
+            foreach (unowned AppInfo app in app_list) {
+                var desktop_app = app as DesktopAppInfo;
+                if (desktop_app == null || desktop_app.get_id() == null || !desktop_app.should_show())
+                    continue;
+
+                var app_actions = new GenericArray<DesktopAction>();
+                foreach (var action in get_desktop_actions(desktop_app))
+                    app_actions.add(action);
+                if (app_actions.length > 0)
+                    actions.insert(desktop_app.get_id(), app_actions);
+            }
+            return actions;
         }
 
         private async GLib.List<AppInfo> get_app_list() {
@@ -132,7 +173,7 @@ namespace Ilia {
         }
 
         public string get_help() {
-            return "This dialog allows for the launching of desktop applications. Initially all desktop apps are presented. The user may filter the list in the top text box. The arrow keys may be used to select from the list, and enter or clicking on an item will launch it. Apps that prefer the discrete GPU are launched on it, and with shift held, the item is launched on the other GPU of a machine with two.";
+            return "This dialog allows for the launching of desktop applications. Initially all desktop apps are presented. The user may filter the list in the top text box. The arrow keys may be used to select from the list, and enter or clicking on an item will launch it. Apps that prefer the discrete GPU are launched on it, and with shift held, the item is launched on the other GPU of a machine with two. Applications that offer additional actions, such as opening a new window, are marked with › at the end of their row: the right arrow key, or a click on the mark, shows the actions under the application, and the left arrow key hides them. Actions are also listed under their application once the filter text names them, and a filter written as \"application:action\" lists the actions of the matching applications.";
         }
 
         public char get_keybinding() {
@@ -145,6 +186,8 @@ namespace Ilia {
             keybindings.set("enter", "Launch Application");
             keybindings.set("shift+enter", "Launch on Other GPU");
             keybindings.set("ctrl+delete", "Hide Application");
+            keybindings.set("right", "Show Actions");
+            keybindings.set("left", "Hide Actions");
 
             return keybindings;
         }
@@ -165,8 +208,8 @@ namespace Ilia {
             hidden_apps = settings.get_strv("hidden-apps");
             match_fields = AppField.NAME | AppField.from_names(settings.get_strv("match-fields"));
 
-            model = new Gtk.ListStore(ITEM_VIEW_COLUMNS, typeof (Gdk.Pixbuf), typeof (string), typeof (AppMatch), typeof (DesktopAppInfo),
-                                      typeof (string), typeof (string));
+            model = new Gtk.TreeStore(ITEM_VIEW_COLUMNS, typeof (Gdk.Pixbuf), typeof (string), typeof (AppMatch), typeof (DesktopAppInfo),
+                                      typeof (string), typeof (string), typeof (DesktopAction));
 
             filter = new Gtk.TreeModelFilter(model, null);
             filter.set_visible_func(filter_func);
@@ -188,9 +231,11 @@ namespace Ilia {
 
             load_apps(app_list);
 
-            model.set_sort_func(1, app_sort_func);
-            model.set_sort_column_id(1, SortType.ASCENDING);
+            model.set_sort_func(ITEM_VIEW_COLUMN_NAME, app_sort_func);
+            model.set_sort_column_id(ITEM_VIEW_COLUMN_NAME, SortType.ASCENDING);
 
+            // Text typed before the list arrived may list actions under their apps
+            refilter();
             set_selection();
             apps_loaded = true;
             if (activate_when_loaded)
@@ -218,13 +263,170 @@ namespace Ilia {
                 hide_selected_app();
                 return true;
             }
+            if (key.keyval == Gdk.Key.Right)
+                return on_right_key();
+            if (key.keyval == Gdk.Key.Left)
+                return on_left_key();
             return handle_emacs_vim_nav(item_view, path, key);
         }
 
         /**
-         * Hide the highlighted app: add its desktop id to the hidden-apps setting, unless
-         * it is listed already, and take its row out of the list. The row that takes its
-         * place is highlighted, or the new last row when it was the last.
+         * Right: show the actions of the highlighted app under it, or, once they are shown,
+         * highlight the first of them. On one of those actions it does nothing.
+         *
+         * @return false when the highlighted row has no actions to show, so Right switches pages
+         */
+        private bool on_right_key() {
+            var row = selected_path();
+            if (row == null)
+                return false;
+            if (in_expanded_app(row)) {
+                if (row.get_depth() == 1) {
+                    row.down();
+                    select_row(row);
+                }
+                return true;
+            }
+
+            Gtk.TreeIter selected;
+            filter.get_iter(out selected, row);
+            if (!has_actions(selected))
+                return false;
+            DesktopAppInfo app_info;
+            filter.@get(selected, ITEM_VIEW_COLUMN_APPINFO, out app_info);
+            expand_app(app_info);
+            return true;
+        }
+
+        /**
+         * Left: hide the actions shown under an app, from the app or from one of the actions
+         *
+         * @return false on any other row, so Left switches pages
+         */
+        private bool on_left_key() {
+            if (!in_expanded_app(selected_path()))
+                return false;
+            collapse_app();
+            return true;
+        }
+
+        /**
+         * Show all the actions of an app under its row, which is highlighted, whatever the
+         * filter lists. The actions of any other app that were shown this way are hidden.
+         */
+        private void expand_app(DesktopAppInfo app_info) {
+            collapse_app();
+            expanded_app = app_info;
+            refilter();
+            select_row(app_row_path(app_info));
+        }
+
+        /**
+         * Hide the actions shown under an app. When one of them was highlighted, the app is.
+         */
+        private void collapse_app() {
+            if (expanded_app == null)
+                return;
+            var app_row = app_row_path(expanded_app);
+            expanded_app = null;
+            if (app_row != null)
+                item_view.collapse_row(app_row);
+            // The filter may list some of the actions under the app again
+            refilter();
+        }
+
+        // Moving the highlight off the app whose actions are shown, and off those actions, hides them
+        private void on_cursor_changed() {
+            if (syncing_rows)
+                return;
+            Gtk.TreePath ? cursor;
+            item_view.get_cursor(out cursor, null);
+            if (expanded_app != null && !in_expanded_app(cursor))
+                collapse_app();
+        }
+
+        // A click on the cue shows or hides the actions of the app, and launches nothing
+        private bool on_cue_pressed(Gdk.EventButton event) {
+            if (event.window != item_view.get_bin_window())
+                return false;
+            Gtk.TreePath row;
+            unowned Gtk.TreeViewColumn column;
+            int cell_x, cell_y;
+            if (!item_view.get_path_at_pos((int) event.x, (int) event.y, out row, out column, out cell_x, out cell_y) || column != cue_column)
+                return false;
+
+            Gtk.TreeIter clicked;
+            filter.get_iter(out clicked, row);
+            if (!has_actions(clicked))
+                return false;
+            // The second press of a double click is taken too, so that it does not launch the app
+            if (event.type == Gdk.EventType.BUTTON_PRESS) {
+                DesktopAppInfo app_info;
+                filter.@get(clicked, ITEM_VIEW_COLUMN_APPINFO, out app_info);
+                if (app_info == expanded_app)
+                    collapse_app();
+                else
+                    expand_app(app_info);
+            }
+            return true;
+        }
+
+        // The path of the row of an app itself, or null when the filter does not list it
+        private Gtk.TreePath ? app_row_path(DesktopAppInfo app_info) {
+            Gtk.TreeIter row;
+            for (bool next = filter.get_iter_first(out row); next; next = filter.iter_next(ref row)) {
+                DesktopAppInfo row_app;
+                filter.@get(row, ITEM_VIEW_COLUMN_APPINFO, out row_app);
+                if (row_app == app_info)
+                    return filter.get_path(row);
+            }
+            return null;
+        }
+
+        /**
+         * True for the row of an app that has actions to show, whether the filter lists any of
+         * them or not: the cue marks it, and Right shows them
+         */
+        private bool has_actions(Gtk.TreeIter filter_row) {
+            Gtk.TreeIter app_row;
+            filter.convert_iter_to_child_iter(out app_row, filter_row);
+            Gtk.TreeIter action_row;
+            for (bool next = model.iter_children(out action_row, app_row); next; next = model.iter_next(ref action_row)) {
+                AppMatch match;
+                model.@get(action_row, ITEM_VIEW_COLUMN_MATCH, out match);
+                if (!match.removed)
+                    return true;
+            }
+            return false;
+        }
+
+        // True if row is the row of the app whose actions are shown, or of one of those actions
+        private bool in_expanded_app(Gtk.TreePath ? row) {
+            if (row == null || expanded_app == null)
+                return false;
+            var app_row = app_row_path(expanded_app);
+            return app_row != null && (row.compare(app_row) == 0 || row.is_descendant(app_row));
+        }
+
+        private Gtk.TreePath ? selected_path() {
+            Gtk.TreeModel selected_model;
+            Gtk.TreeIter selected;
+            if (!item_view.get_selection().get_selected(out selected_model, out selected))
+                return null;
+            return selected_model.get_path(selected);
+        }
+
+        // Highlight a row, and have Ctrl+n and Ctrl+p start from it
+        private void select_row(Gtk.TreePath row) {
+            item_view.set_cursor(row, null, false);
+            move_path_to(path, row);
+        }
+
+        /**
+         * Hide the highlighted app or action: add its desktop id, or <desktop id>#<action id>,
+         * to the hidden-apps setting, unless it is listed already, and take its rows out of
+         * the list. The row that takes its place is highlighted, or the new last row when it
+         * was the last; see select_after_hidden_action() for an action.
          *
          * The setting is read again rather than taken from startup, so the id is added to
          * the list as it is stored now.
@@ -236,7 +438,8 @@ namespace Ilia {
                 return;
 
             AppMatch match;
-            filter.@get(selected, ITEM_VIEW_COLUMN_MATCH, out match);
+            DesktopAppInfo app_info;
+            filter.@get(selected, ITEM_VIEW_COLUMN_MATCH, out match, ITEM_VIEW_COLUMN_APPINFO, out app_info);
             if (match == null)
                 return;
             var position = filter.get_path(selected);
@@ -249,22 +452,109 @@ namespace Ilia {
             }
 
             match.removed = true;
-            filter.refilter();
+            // An app goes with the actions shown under it
+            if (app_info == expanded_app && !match.is_action)
+                expanded_app = null;
+            refilter();
             // The app it shared its name with may now be the only one
             update_origins();
-            if (filter.iter_n_children(null) > 0) {
-                move_path_to(path, position);
-                clamp_path_to_rows(path, filter);
-                item_view.set_cursor(path, null, false);
+
+            if (match.is_action) {
+                // The app loses its cue with its last action
+                refresh_app_row(app_info);
+                select_after_hidden_action(app_info, position);
+            } else {
+                select_top_level_row(position.get_indices()[0]);
             }
         }
 
-        // Highlight the first row: the best match for the text typed
+        /**
+         * After an action was hidden, highlight the action that takes its place under the app,
+         * else the new last action there, else the app, whose actions are then closed. When the
+         * app was only listed for that action, the row that takes the app's place is.
+         */
+        private void select_after_hidden_action(DesktopAppInfo app_info, Gtk.TreePath action_row) {
+            var app_row = app_row_path(app_info);
+            if (app_row == null) {
+                select_top_level_row(action_row.get_indices()[0]);
+                return;
+            }
+            Gtk.TreeIter app_iter;
+            filter.get_iter(out app_iter, app_row);
+            int remaining = item_view.is_row_expanded(app_row) ? filter.iter_n_children(app_iter) : 0;
+            if (remaining == 0) {
+                if (app_info == expanded_app)
+                    expanded_app = null;
+                select_row(app_row);
+                return;
+            }
+            select_row(new Gtk.TreePath.from_indices(app_row.get_indices()[0], int.min(action_row.get_indices()[1], remaining - 1)));
+        }
+
+        // Highlight the app row at index, or the last one when there are fewer
+        private void select_top_level_row(int index) {
+            if (filter.iter_n_children(null) == 0)
+                return;
+            move_path_to(path, new Gtk.TreePath.from_indices(index));
+            clamp_path_to_rows(path, filter);
+            item_view.set_cursor(path, null, false);
+        }
+
+        /**
+         * Have the view take the row of an app again, so that the cue, also as assistive
+         * technology reads it, follows the actions it has left
+         */
+        private void refresh_app_row(DesktopAppInfo app_info) {
+            var app_row = app_row_path(app_info);
+            if (app_row == null)
+                return;
+            Gtk.TreeIter filter_iter, row;
+            filter.get_iter(out filter_iter, app_row);
+            filter.convert_iter_to_child_iter(out row, filter_iter);
+            model.row_changed(model.get_path(row), row);
+        }
+
+        /**
+         * Highlight the best match for the text typed: the first app, or the action listed
+         * under it that ranks above it
+         */
         private void set_selection() {
             item_view.get_selection().set_mode(SelectionMode.SINGLE);
             if (path == null)
                 path = new Gtk.TreePath.first();
             select_first_row(item_view, path);
+
+            Gtk.TreeIter first;
+            if (!filter.get_iter_first(out first))
+                return;
+            int best = best_listed_action(first);
+            if (best >= 0)
+                select_row(new Gtk.TreePath.from_indices(0, best));
+        }
+
+        /**
+         * The index of the action listed under an app row of the filter that ranks first, if it
+         * ranks above the app itself; else -1. With a colon, the app row stands for its actions,
+         * the first of which is taken.
+         */
+        private int best_listed_action(Gtk.TreeIter app_row) {
+            AppMatch app_match;
+            filter.@get(app_row, ITEM_VIEW_COLUMN_MATCH, out app_match);
+            AppMatch ? best = action_words == null && app_match.tier != AppTier.NONE ? app_match : null;
+            int best_index = -1;
+            Gtk.TreeIter action_row;
+            int index = 0;
+            for (bool next = filter.iter_children(out action_row, app_row); next; next = filter.iter_next(ref action_row), ++index) {
+                AppMatch match;
+                filter.@get(action_row, ITEM_VIEW_COLUMN_MATCH, out match);
+                if (!lists_action(match))
+                    continue;
+                if (best == null || (action_words == null && compare_app_matches(match, best, launch_counts) < 0)) {
+                    best = match;
+                    best_index = index;
+                }
+            }
+            return best_index;
         }
 
         public void show() {
@@ -285,11 +575,32 @@ namespace Ilia {
             // Disable Gtk search
             item_view.enable_search = false;
 
+            // The actions of an app are listed under it, set in, once Right shows them. The
+            // cue at the end of the row stands in for GTK's expander arrow.
+            item_view.show_expanders = false;
+            item_view.level_indentation = ACTION_INDENT;
+
             // Create columns
             if (icon_size > 0)
-                item_view.insert_column_with_attributes(-1, "Icon", new CellRendererPixbuf(), "pixbuf", ITEM_VIEW_COLUMN_ICON);
-            item_view.insert_column_with_attributes(-1, "Name", new CellRendererText(), "markup", ITEM_VIEW_COLUMN_MARKUP);
+                item_view.insert_column_with_data_func(-1, "Icon", new CellRendererPixbuf(), render_icon);
+
+            int columns = item_view.insert_column_with_attributes(-1, "Name", new CellRendererText(), "markup", ITEM_VIEW_COLUMN_MARKUP);
+            var name_column = item_view.get_column(columns - 1);
+            name_column.expand = true;
+            // Its cell is the one assistive technology reports as expandable and expanded
+            item_view.set_expander_column(name_column);
             item_view.set_tooltip_column(ITEM_VIEW_COLUMN_TOOLTIP);
+
+            var cue_renderer = new CellRendererText();
+            // As wide whatever row is measured first
+            cue_renderer.width_chars = 2;
+            cue_renderer.xalign = 0.5f;
+            columns = item_view.insert_column_with_data_func(-1, "Actions", cue_renderer, render_cue);
+            cue_column = item_view.get_column(columns - 1);
+
+            // The list keeps the table role it has always had: GTK makes the view of a tree
+            // model a tree table
+            item_view.get_accessible().set_role(Atk.Role.TABLE);
 
             // Launch app on one click
             item_view.set_activate_on_single_click(true);
@@ -304,6 +615,7 @@ namespace Ilia {
             // pointer grab; so clicks are followed here as well.
             item_view.button_press_event.connect(on_button_pressed);
             item_view.button_release_event.connect(on_button_released);
+            item_view.cursor_changed.connect(on_cursor_changed);
         }
 
         // The row the primary button was pressed on, and whether Shift was held
@@ -320,7 +632,13 @@ namespace Ilia {
         }
 
         private bool on_button_pressed(Gdk.EventButton event) {
-            if (event.button != Gdk.BUTTON_PRIMARY || event.type != Gdk.EventType.BUTTON_PRESS)
+            if (event.button != Gdk.BUTTON_PRIMARY)
+                return false;
+            if (on_cue_pressed(event)) {
+                clicked_path = null;
+                return true;
+            }
+            if (event.type != Gdk.EventType.BUTTON_PRESS)
                 return false;
 
             clicked_path = row_at(event);
@@ -340,6 +658,56 @@ namespace Ilia {
             return false;
         }
 
+        /**
+         * An app row shows the app's icon. An action row, whose name is only the action's
+         * own, shows the action icon in the theme's insensitive (dimmed) colour instead, the
+         * same on every action row: the app it belongs to is the row above.
+         */
+        private void render_icon(Gtk.TreeViewColumn column, Gtk.CellRenderer cell, Gtk.TreeModel row_model, Gtk.TreeIter row) {
+            Gdk.Pixbuf ? icon;
+            DesktopAction ? action;
+            row_model.@get(row, ITEM_VIEW_COLUMN_ICON, out icon, ITEM_VIEW_COLUMN_ACTION, out action);
+
+            var icon_cell = (Gtk.CellRendererPixbuf) cell;
+            if (action != null)
+                icon_cell.gicon = action_icon;
+            else
+                icon_cell.pixbuf = icon;
+            icon_cell.sensitive = action == null;
+        }
+
+        // The cue marks the rows of the apps with actions to show
+        private void render_cue(Gtk.TreeViewColumn column, Gtk.CellRenderer cell, Gtk.TreeModel row_model, Gtk.TreeIter row) {
+            ((Gtk.CellRendererText) cell).text = has_actions(row) ? ACTIONS_CUE : "";
+        }
+
+        private void refilter() {
+            filter.refilter();
+            sync_expanded_rows();
+        }
+
+        /**
+         * Open the rows of the apps the filter lists actions of, and of the app whose actions
+         * Right showed; close the others. The actions of a closed app are in the filter, so
+         * that assistive technology reports its row as expandable, but not on screen.
+         */
+        private void sync_expanded_rows() {
+            syncing_rows = true;
+            Gtk.TreeIter row;
+            for (bool next = filter.get_iter_first(out row); next; next = filter.iter_next(ref row)) {
+                DesktopAppInfo app_info;
+                filter.@get(row, ITEM_VIEW_COLUMN_APPINFO, out app_info);
+                Gtk.TreeIter app_row;
+                filter.convert_iter_to_child_iter(out app_row, row);
+                var row_path = filter.get_path(row);
+                if (app_info == expanded_app || app_lists_actions(app_row))
+                    item_view.expand_row(row_path, false);
+                else
+                    item_view.collapse_row(row_path);
+            }
+            syncing_rows = false;
+        }
+
         // called on enter from TreeView
         private void on_row_activated(Gtk.TreeView treeview, Gtk.TreePath row_path, Gtk.TreeViewColumn column) {
             filter.get_iter(out iter, row_path);
@@ -348,11 +716,15 @@ namespace Ilia {
 
         // filter selection based on contents of Entry
         void on_entry_changed() {
+            // Any change to the filter hides the actions shown under an app
+            expanded_app = null;
+            item_view.collapse_all();
+
             rank_rows();
             // Cause resorting
             // TODO: find cleaner way of causing re-sort
-            model.set_sort_func(1, app_sort_func);
-            filter.refilter();
+            model.set_sort_func(ITEM_VIEW_COLUMN_NAME, app_sort_func);
+            refilter();
             set_selection();
         }
 
@@ -385,53 +757,108 @@ namespace Ilia {
             if (text == ranked_text)
                 return;
             ranked_text = text;
-            ranked_words = query_words(text);
+            string[] program_words, words_after_colon;
+            if (split_action_query(text, out program_words, out words_after_colon)) {
+                ranked_words = program_words;
+                action_words = words_after_colon;
+            } else {
+                ranked_words = query_words(text);
+                action_words = null;
+            }
 
-            Gtk.TreeIter row_iter;
-            for (bool next = model.get_iter_first(out row_iter); next; next = model.iter_next(ref row_iter)) {
+            model.@foreach((rows, row_path, row) => {
                 AppMatch match;
-                model.@get(row_iter, ITEM_VIEW_COLUMN_MATCH, out match);
+                rows.@get(row, ITEM_VIEW_COLUMN_MATCH, out match);
                 if (match != null)
                     match.rank(ranked_words, fuzzy_matching);
+                return false;
+            });
+        }
+
+        /**
+         * True for an action row the filter text lists under its app: with a colon, an action
+         * of an app listed for the words before it (any app without words) whose name holds
+         * the words after it; without one, an action that the words name, see AppMatch.for_action()
+         */
+        private bool lists_action(AppMatch match) {
+            if (match.removed || match.app.removed)
+                return false;
+            if (action_words != null)
+                return (ranked_words.length == 0 || match.app.tier != AppTier.NONE) && match.names_action_with(action_words);
+            return ranked_words.length > 0 && match.tier != AppTier.NONE;
+        }
+
+        // True if the filter text lists any of the actions of the app of a row of the model
+        private bool app_lists_actions(Gtk.TreeIter app_row) {
+            Gtk.TreeIter action_row;
+            for (bool next = model.iter_children(out action_row, app_row); next; next = model.iter_next(ref action_row)) {
+                AppMatch match;
+                model.@get(action_row, ITEM_VIEW_COLUMN_MATCH, out match);
+                if (lists_action(match))
+                    return true;
             }
+            return false;
+        }
+
+        /**
+         * What an app row of the model ranks by for a filter without a colon: the better of
+         * the app itself, when the words match it, and the actions listed under it
+         */
+        private AppMatch group_match(Gtk.TreeIter app_row) {
+            AppMatch app_match;
+            model.@get(app_row, ITEM_VIEW_COLUMN_MATCH, out app_match);
+            AppMatch ? best = app_match.tier != AppTier.NONE ? app_match : null;
+            Gtk.TreeIter action_row;
+            for (bool next = model.iter_children(out action_row, app_row); next; next = model.iter_next(ref action_row)) {
+                AppMatch match;
+                model.@get(action_row, ITEM_VIEW_COLUMN_MATCH, out match);
+                if (lists_action(match) && (best == null || compare_app_matches(match, best, launch_counts) < 0))
+                    best = match;
+            }
+            return best ?? app_match;
         }
 
         /**
          * Sort function for the application list
          *
-         * With a filter, rows go by the tiers of compare_app_matches(); without one, by
-         * the testable compare_desktop_apps utility function
+         * With a filter, app rows go by the tiers of compare_app_matches(), an app that the
+         * filter lists actions of by the best of it and them; without one, by the testable
+         * compare_desktop_apps utility function. With a colon, the apps go in the order the
+         * words before it give them. The actions under an app keep the order of its entry.
          */
         private int app_sort_func(TreeModel model, TreeIter a, TreeIter b) {
             rank_rows();
 
-            if (ranked_words.length > 0) {
-                AppMatch match_a;
-                model.@get(a, ITEM_VIEW_COLUMN_MATCH, out match_a);
-                AppMatch match_b;
-                model.@get(b, ITEM_VIEW_COLUMN_MATCH, out match_b);
-                if (match_a != null && match_b != null)
-                    return compare_app_matches(match_a, match_b, launch_counts);
+            // The actions under an app
+            Gtk.TreeIter parent;
+            if (model.iter_parent(out parent, a)) {
+                DesktopAction action_a, action_b;
+                model.@get(a, ITEM_VIEW_COLUMN_ACTION, out action_a);
+                model.@get(b, ITEM_VIEW_COLUMN_ACTION, out action_b);
+                return action_a.position - action_b.position;
             }
 
-            string query_string = entry.get_text().down();
+            if (ranked_words.length > 0) {
+                if (action_words != null) {
+                    AppMatch match_a, match_b;
+                    model.@get(a, ITEM_VIEW_COLUMN_MATCH, out match_a);
+                    model.@get(b, ITEM_VIEW_COLUMN_MATCH, out match_b);
+                    return compare_app_matches(match_a, match_b, launch_counts);
+                }
+                return compare_app_matches(group_match(a), group_match(b), launch_counts);
+            }
 
-            DesktopAppInfo app_a;
+            // Without words before a colon, the apps go in the order of the list without a filter
+            string query_string = action_words != null ? "" : entry.get_text().down();
+
+            DesktopAppInfo app_a, app_b;
             model.@get(a, ITEM_VIEW_COLUMN_APPINFO, out app_a);
-            DesktopAppInfo app_b;
             model.@get(b, ITEM_VIEW_COLUMN_APPINFO, out app_b);
-
-            var app_a_name = app_a.get_name().down();
-            var app_b_name = app_b.get_name().down();
-
-            var app_a_id = app_a.get_id();
-            var app_b_id = app_b.get_id();
-
             return compare_desktop_apps(
-                app_a_name,
-                app_b_name,
-                app_a_id,
-                app_b_id,
+                app_a.get_name().down(),
+                app_b.get_name().down(),
+                app_a.get_id(),
+                app_b.get_id(),
                 query_string,
                 launch_counts
             );
@@ -457,14 +884,34 @@ namespace Ilia {
             rank_rows();
 
             AppMatch match;
-            model.@get(iter, ITEM_VIEW_COLUMN_MATCH, out match);
-            if (match != null && match.removed)
+            DesktopAppInfo app_info;
+            model.@get(iter, ITEM_VIEW_COLUMN_MATCH, out match, ITEM_VIEW_COLUMN_APPINFO, out app_info);
+            if (match == null || match.removed || (match.is_action && match.app.removed))
                 return false;
+
+            if (match.is_action) {
+                // Under the app whose actions Right showed: all of them
+                if (app_info == expanded_app)
+                    return true;
+                // Under an app the filter lists actions of: those, else all, which stay out of
+                // sight under the closed row of the app (see sync_expanded_rows())
+                Gtk.TreeIter app_row;
+                model.iter_parent(out app_row, iter);
+                return lists_action(match) || !app_lists_actions(app_row);
+            }
+
+            // An app the filter lists actions of is shown with them, and the app whose
+            // actions Right showed stays
+            if (app_info == expanded_app || app_lists_actions(iter))
+                return true;
+            // With a colon only the apps with actions to list are
+            if (action_words != null)
+                return false;
+            // Without a filter every app is listed
             if (ranked_words.length == 0)
                 return true;
-
             // Each word may match one of the fields in match-fields
-            return match != null && match.tier != AppTier.NONE;
+            return match.tier != AppTier.NONE;
         }
 
         private void load_apps(GLib.List<AppInfo> app_list) {
@@ -489,29 +936,26 @@ namespace Ilia {
         // id would parse the desktop file a second time
         private void read_desktop_file(DesktopAppInfo ? app_info, Gdk.Pixbuf ? icon_img) {
             if (app_info != null && app_info.should_show() && !is_hidden_app(app_info.get_id() ?? "", hidden_apps)) {
-                var match = new AppMatch(app_info.get_id() ?? "", app_info.get_name(), app_info.get_generic_name(),
-                                         string.joinv(" ", app_info.get_keywords()), app_info.get_description(), match_fields);
-                // Text typed before the list arrived
-                if (ranked_text != null)
-                    match.rank(ranked_words, fuzzy_matching);
+                string app_id = app_info.get_id() ?? "";
 
-                model.append(out iter);
+                var app_match = desktop_app_match(app_info, match_fields);
+                var app_row = append_row(null, app_info.get_name(), app_match, app_info, null, icon_img);
 
-                if (icon_size > 0)
-                    model.set(
-                        iter,
-                        ITEM_VIEW_COLUMN_ICON, icon_img,
-                        ITEM_VIEW_COLUMN_NAME, app_info.get_name(),
-                        ITEM_VIEW_COLUMN_MATCH, match,
-                        ITEM_VIEW_COLUMN_APPINFO, app_info
-                    );
-                else
-                    model.set(
-                        iter,
-                        ITEM_VIEW_COLUMN_NAME, app_info.get_name(),
-                        ITEM_VIEW_COLUMN_MATCH, match,
-                        ITEM_VIEW_COLUMN_APPINFO, app_info
-                    );
+                // Each action the entry declares has a row under the app, shown once Right expands it, or
+                // when the filter names it (see filter_func()). An action is counted, and hidden by
+                // Ctrl+Delete, as <desktop id>#<action id>.
+                unowned GenericArray<DesktopAction> ? actions = app_info.get_id() != null ? prefetched_actions.lookup(app_info.get_id()) : null;
+
+                if (actions != null) {
+                    foreach (var action in actions) {
+                        string key = launch_history_key(app_id, action.id);
+                        if (is_hidden_app(key, hidden_apps))
+                            continue;
+                        string name = desktop_action_row_name(action);
+                        var match = desktop_action_match(app_match, action);
+                        append_row(app_row, name, match, app_info, action, null);
+                    }
+                }
             }
         }
 
@@ -520,6 +964,7 @@ namespace Ilia {
          * example the same program installed from the distribution and from Flatpak, the row
          * shows where it comes from after the name, and its tooltip is the desktop file. Other
          * rows show only the name. Hidden apps don't count. Only rows that change are set.
+         * Action rows keep the name they were added with.
          */
         private void update_origins() {
             string[] data_dirs = { Environment.get_user_data_dir() };
@@ -533,8 +978,10 @@ namespace Ilia {
             for (bool next = model.get_iter_first(out row_iter); next; next = model.iter_next(ref row_iter)) {
                 AppMatch match;
                 DesktopAppInfo app_info;
-                model.@get(row_iter, ITEM_VIEW_COLUMN_MATCH, out match, ITEM_VIEW_COLUMN_APPINFO, out app_info);
-                if (match != null && match.removed)
+                DesktopAction ? action;
+                model.@get(row_iter, ITEM_VIEW_COLUMN_MATCH, out match, ITEM_VIEW_COLUMN_APPINFO, out app_info,
+                           ITEM_VIEW_COLUMN_ACTION, out action);
+                if (action != null || (match != null && match.removed))
                     continue;
                 string ? filename = app_info.get_filename();
                 string ? origin = null;
@@ -564,6 +1011,27 @@ namespace Ilia {
             }
         }
 
+        private Gtk.TreeIter append_row(Gtk.TreeIter ? parent, string name, AppMatch match, DesktopAppInfo app_info, DesktopAction ? action, Gdk.Pixbuf ? icon_img) {
+            // Text typed before the list arrived
+            if (ranked_text != null)
+                match.rank(ranked_words, fuzzy_matching);
+
+            // The row arrives with its values: the filter looks at an app's action rows to
+            // decide about the app, and must not meet one without its match
+            Gtk.TreeIter row;
+            model.insert_with_values(
+                out row, parent, -1,
+                ITEM_VIEW_COLUMN_ICON, icon_img,
+                ITEM_VIEW_COLUMN_NAME, name,
+                // update_origins() adds where an app comes from when another app has its name
+                ITEM_VIEW_COLUMN_MARKUP, Markup.escape_text(name),
+                ITEM_VIEW_COLUMN_MATCH, match,
+                ITEM_VIEW_COLUMN_APPINFO, app_info,
+                ITEM_VIEW_COLUMN_ACTION, action
+            );
+            return row;
+        }
+
         // Icons are looked up on the main thread (the theme cache makes that cheap) and decoded
         // on GTK's worker threads, a few at a time. Rows are queued in the order they are shown
         // so the visible rows get their icons first.
@@ -572,7 +1040,7 @@ namespace Ilia {
         private int icon_queue_next = 0;
         private int icons_in_flight = 0;
 
-        // Queue every row: the ones visible through the filter first, then the rest, so
+        // Queue every app row: the ones visible through the filter first, then the rest, so
         // that rows hidden by text typed before the list arrived still get their icons
         private void start_icon_loading() {
             var queued = new bool[model.iter_n_children(null)];
@@ -616,7 +1084,7 @@ namespace Ilia {
                 icon_info.load_icon_async.begin(null, (obj, res) => {
                     try {
                         var pixbuf = icon_info.load_icon_async.end(res);
-                        // GtkListStore iterators persist across re-sorting and rows are never removed
+                        // GtkTreeStore iterators persist across re-sorting and rows are never removed
                         model.set(iter, ITEM_VIEW_COLUMN_ICON, pixbuf);
                     } catch (Error e) {
                         debug("Icon not loaded: %s", e.message);
@@ -631,7 +1099,7 @@ namespace Ilia {
         }
 
         /*
-         * Launch a desktop app, at most once: a double click activates the row twice
+         * Launch a desktop app, or one of its actions, at most once: a double click activates the row twice
          *
          * An app that prefers the other GPU is started with the variables that select it.
          * A shifted launch (Shift+Enter, Shift+click) does the opposite on a machine with two
@@ -644,7 +1112,13 @@ namespace Ilia {
             int64 pressed_at = get_monotonic_time();
 
             DesktopAppInfo app_info;
-            filter.@get(selection, ITEM_VIEW_COLUMN_APPINFO, out app_info);
+            DesktopAction ? action;
+            filter.@get(selection, ITEM_VIEW_COLUMN_APPINFO, out app_info, ITEM_VIEW_COLUMN_ACTION, out action);
+
+            if (action != null) {
+                execute_action(app_info, action);
+                return;
+            }
 
             bool prefers = prefers_non_default_gpu(app_info);
             // The variables never apply to an app that is only started over the bus
@@ -702,12 +1176,13 @@ namespace Ilia {
                     if (environment != null)
                         envp = environ_with_variables(Environ.get(), environment);
                     Pid pid;
-                    Process.spawn_async(get_desktop_working_directory(app_info), get_desktop_launch_argv(app_info, terminal),
+                    Process.spawn_async(get_desktop_working_directory(app_info),
+                                        get_desktop_launch_argv(app_info, app_info.get_commandline() ?? "", terminal),
                                         envp, SpawnFlags.SEARCH_PATH, null, out pid);
                 }
 
                 if (launched)
-                    add_to_launch_history(app_info.get_id());
+                    add_to_launch_history(launch_history_key(app_info.get_id(), null));
                 else
                     stderr.printf("Failed to launch %s\n", app_info.get_name());
             } catch (GLib.Error e) {
@@ -740,25 +1215,82 @@ namespace Ilia {
                                "Activate", new Variant("(a{sv})", platform_data),
                                null, DBusCallFlags.NO_AUTO_START, timeout_ms);
 
-                add_to_launch_history(app_info.get_id());
+                add_to_launch_history(launch_history_key(app_info.get_id(), null));
             } catch (GLib.Error e) {
                 stderr.printf("Failed to activate %s: %s\n", app_info.get_name(), e.message);
             }
             session_controller.quit();
         }
 
-        // Record a launch, for the sort order
-        private void add_to_launch_history(string key) {
-            if (launch_history == null) {
-                launch_history = { key };
-            } else {
-                launch_history += key;
+        /*
+         * Start an action of a desktop app
+         *
+         * The action's command runs in its own scope, as the app does. A DBusActivatable app is
+         * asked over the session bus instead, and its command is not used.
+         */
+        private void execute_action(DesktopAppInfo app_info, DesktopAction action) {
+            string ? bus_name = get_dbus_activation_name(app_info);
+            if (bus_name != null) {
+                activate_action.begin(app_info, action, bus_name);
+                return;
             }
 
-            if (launch_history.length <= HISTORY_MAX_LEN)
-                settings.set_strv("app-launch-counts", launch_history);
-            else
-                settings.set_strv("app-launch-counts", launch_history[1 : HISTORY_MAX_LEN]);
+            string[] ? terminal = needs_terminal(app_info) ? get_terminal_argv() : null;
+            if (needs_terminal(app_info) && terminal == null) {
+                // GLib picks a terminal it knows, and runs the action outside a scope, as for the app
+                app_info.launch_action(action.id, new AppLaunchContext());
+                add_to_launch_history(launch_history_key(app_info.get_id(), action.id));
+                session_controller.quit();
+                return;
+            }
+
+            try {
+                Process.spawn_async(get_desktop_working_directory(app_info),
+                                    get_desktop_launch_argv(app_info, action.exec, terminal),
+                                    null, SpawnFlags.SEARCH_PATH, null, null);
+                add_to_launch_history(launch_history_key(app_info.get_id(), action.id));
+            } catch (GLib.Error e) {
+                stderr.printf("Failed to launch %s: %s\n", action.name, e.message);
+            }
+            session_controller.quit();
+        }
+
+        /*
+         * Start an action of a DBusActivatable app with ActivateAction on its
+         * org.freedesktop.Application interface, as the Desktop Entry Specification describes
+         */
+        private async void activate_action(DesktopAppInfo app_info, DesktopAction action, string bus_name) {
+            try {
+                var bus = yield Bus.get(BusType.SESSION);
+
+                // Have the bus start the app first if it is not running: a message that waits
+                // for its destination to start is dropped once the sender has disconnected.
+                var has_owner = yield bus.call(DBUS_NAME, DBUS_PATH, DBUS_NAME, "NameHasOwner",
+                                               new Variant("(s)", bus_name), new VariantType("(b)"),
+                                               DBusCallFlags.NONE, -1);
+
+                if (!has_owner.get_child_value(0).get_boolean())
+                    yield bus.call(DBUS_NAME, DBUS_PATH, DBUS_NAME, "StartServiceByName",
+                                   new Variant("(su)", bus_name, (uint32) 0), new VariantType("(u)"),
+                                   DBusCallFlags.NONE, -1);
+
+                var parameters = new VariantBuilder(new VariantType("av"));
+                var platform_data = new VariantBuilder(new VariantType("a{sv}"));
+                yield bus.call(bus_name, get_dbus_activation_path(bus_name), "org.freedesktop.Application",
+                               "ActivateAction", new Variant("(sava{sv})", action.id, parameters, platform_data),
+                               null, DBusCallFlags.NO_AUTO_START, ACTIVATE_TIMEOUT_MS);
+
+                add_to_launch_history(launch_history_key(app_info.get_id(), action.id));
+            } catch (GLib.Error e) {
+                stderr.printf("Failed to activate %s: %s\n", action.name, e.message);
+            }
+            session_controller.quit();
+        }
+
+        // Record a launch, for the sort order
+        private void add_to_launch_history(string key) {
+            launch_history = append_launch_history(launch_history, key, (int) HISTORY_MAX_LEN);
+            settings.set_strv("app-launch-counts", launch_history);
         }
     }
 }

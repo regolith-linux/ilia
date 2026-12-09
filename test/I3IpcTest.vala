@@ -224,6 +224,44 @@ public void test_missing_socket() {
     }
 }
 
+// A path that takes no connection (a stale I3SOCK) is passed over for the next one
+public void test_stale_socket_skipped() {
+    try {
+        var dir = DirUtils.make_tmp("ilia-ipc-test-XXXXXX");
+        var missing = Path.build_filename(dir, "missing.sock");
+        // The socket file of a window manager that has gone: nothing listens on it
+        var stale = Path.build_filename(dir, "stale.sock");
+        var gone = new Socket(SocketFamily.UNIX, SocketType.STREAM, SocketProtocol.DEFAULT);
+        gone.bind(new UnixSocketAddress(stale), true);
+        gone.close();
+        assert(FileUtils.test(stale, FileTest.EXISTS));
+
+        var wm = new FakeWm({});
+        var socket = Ilia.IPCClient.connect_first({ missing, stale, wm.socket_path });
+        socket.close();
+        wm.join();
+
+        try {
+            Ilia.IPCClient.connect_first({ stale, missing });
+            assert_not_reached();
+        } catch (GLib.Error e) {
+            assert(e is IOError.CONNECTION_REFUSED); // the first path's error
+        }
+    } catch (GLib.Error e) {
+        error("connect_first failed: %s", e.message);
+    }
+
+    // Without a display there is no root window to ask, so I3SOCK is the only path
+    Environment.set_variable("I3SOCK", "", true);
+    assert(Ilia.IPCClient.i3_socket_paths().length == 0);
+    Environment.set_variable("I3SOCK", "/run/i3.sock", true);
+    var paths = Ilia.IPCClient.i3_socket_paths();
+    assert(paths.length == 1 && paths[0] == "/run/i3.sock");
+    assert(!Ilia.IPCClient.i3_reachable());
+    Environment.unset_variable("I3SOCK");
+    assert(!Ilia.IPCClient.i3_reachable());
+}
+
 // A command reaches the window manager as one RUN_COMMAND request, unchanged:
 // quotes, criteria and repeated spaces inside quotes are not touched.
 public void test_run_command() {
@@ -333,6 +371,7 @@ public int main(string[] args) {
     Test.add_func("/i3ipc/sway_socket", test_sway_socket);
     Test.add_func("/i3ipc/version", test_version);
     Test.add_func("/i3ipc/missing_socket", test_missing_socket);
+    Test.add_func("/i3ipc/stale_socket_skipped", test_stale_socket_skipped);
     Test.add_func("/i3ipc/run_command", test_run_command);
     Test.add_func("/i3ipc/run_command_failure", test_run_command_failure);
     Test.add_func("/i3ipc/binding_state", test_binding_state);

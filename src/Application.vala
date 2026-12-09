@@ -63,14 +63,14 @@ namespace Ilia {
             // (sway started from a TTY), and GDK_BACKEND or a missing compositor can mean X11
             var is_wayland_session = Gdk.Display.get_default().get_type().name() == "GdkWaylandDisplay";
 
-            // Set window manager
+            // Set window manager: i3 also without I3SOCK when the socket the X root window names takes a connection
             string sway_sock = Environment.get_variable("SWAYSOCK");
             string i3_sock = Environment.get_variable("I3SOCK");
 
             string wm_name = "Unknown";
             if (sway_sock != null)
                 wm_name = "sway";
-            else if (i3_sock != null)
+            else if (i3_sock != null || IPCClient.i3_reachable())
                 wm_name = "i3";
 
             var window = new Ilia.DialogWindow(this.arg_map, is_wayland_session, wm_name);

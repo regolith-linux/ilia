@@ -86,9 +86,9 @@ string ids_in_order(List<Ilia.NotificationDesc> notifications) {
     return ids.str;
 }
 
-// The daemon lists notifications in the order they were added. Shown newest first:
-// by timestamp, then by id; entries without a timestamp (saved by older daemons) last.
-void test_newest_first() {
+// The daemon lists notifications in the order they were added. Sort by timestamp,
+// then by id; entries without a timestamp (saved by older daemons) stay last.
+void test_notification_sort_order() {
     var payload = """[
         {"id": 1, "summary": "replaced later", "body": "", "application": "Mid", "icon": "", "urgency": 1, "timestamp": 1760000300.5},
         {"id": 2, "summary": "a", "body": "", "application": "Alpha", "icon": "", "urgency": 1, "timestamp": 1760000100.25},
@@ -107,8 +107,11 @@ void test_newest_first() {
         assert(daemon.request == "list\n");
         assert(ids_in_order(notifications) == "1 2 3 4 5 6");  // as listed by the daemon
 
-        list.notifications.sort(Ilia.compare_notifications_newest_first);
+        list.notifications.sort((a, b) => Ilia.compare_notifications(a, b, false));
         assert(ids_in_order(list.notifications) == "1 4 3 2 6 5");
+
+        list.notifications.sort((a, b) => Ilia.compare_notifications(a, b, true));
+        assert(ids_in_order(list.notifications) == "2 3 4 1 5 6");
     } catch (GLib.Error e) {
         error("%s", e.message);
     }
@@ -324,7 +327,7 @@ void test_app_name_survives_request() {
 public int main(string[] args) {
     Test.init(ref args);
 
-    Test.add_func("/rofication/newest_first", test_newest_first);
+    Test.add_func("/rofication/sort_order", test_notification_sort_order);
     Test.add_func("/rofication/incomplete_entries", test_incomplete_entries);
     Test.add_func("/rofication/ids", test_ids);
     Test.add_func("/rofication/unreadable_elements", test_unreadable_elements);

@@ -290,6 +290,11 @@ void test_delete_requests() {
         new Ilia.RoficationClient(daemon.socket_path).delete_notifications_by_ids({ "4", "12", "3" });
         daemon.join();
         assert(daemon.request == "delm:4,12,3\n");
+
+        daemon = new FakeDaemon.with_chunks({}, 0, false);
+        new Ilia.RoficationClient(daemon.socket_path).delete_notification_by_app("Slack: #general");
+        daemon.join();
+        assert(daemon.request == "dela:Slack: #general\n");
     } catch (GLib.Error e) {
         error("%s", e.message);
     }
@@ -299,6 +304,21 @@ void test_delete_requests() {
         error("sent without a daemon");
     } catch (GLib.Error e) {
     }
+}
+
+// The daemon reads a dela request up to the first line break and strips both ends of it
+void test_app_name_survives_request() {
+    assert(Ilia.RoficationClient.app_name_survives_request("Slack"));
+    assert(Ilia.RoficationClient.app_name_survives_request("Firefox Web Browser"));
+    assert(Ilia.RoficationClient.app_name_survives_request("a:b"));
+    assert(Ilia.RoficationClient.app_name_survives_request("é"));
+    assert(Ilia.RoficationClient.app_name_survives_request(""));
+    assert(!Ilia.RoficationClient.app_name_survives_request("Slack\nmail"));
+    assert(!Ilia.RoficationClient.app_name_survives_request("Slack\rmail"));
+    assert(!Ilia.RoficationClient.app_name_survives_request(" Slack"));
+    assert(!Ilia.RoficationClient.app_name_survives_request("Slack\t"));
+    assert(!Ilia.RoficationClient.app_name_survives_request("Slack "));
+    assert(!Ilia.RoficationClient.app_name_survives_request("Slack\x1f"));
 }
 
 public int main(string[] args) {
@@ -315,6 +335,7 @@ public int main(string[] args) {
     Test.add_func("/rofication/cancelled", test_cancelled);
     Test.add_func("/rofication/no_daemon", test_no_daemon);
     Test.add_func("/rofication/delete_requests", test_delete_requests);
+    Test.add_func("/rofication/app_name_survives_request", test_app_name_survives_request);
 
     return Test.run();
 }

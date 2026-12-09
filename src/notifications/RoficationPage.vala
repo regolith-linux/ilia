@@ -102,6 +102,7 @@ namespace Ilia {
         private const string STATUS_OPEN_FAILED = "Could not open notification";
         private const string STATUS_DELETE_FAILED = "Could not delete notification";
         private const string STATUS_DELETE_ALL_FAILED = "Could not delete notifications";
+        private const string STATUS_DELETE_APP_FAILED = "Could not delete the notifications of the app";
 
         // The widget to display list of available options
         private Gtk.TreeView item_view;
@@ -156,6 +157,7 @@ namespace Ilia {
             keybindings.set("Alt 1..9", "Run Notification Action");
             keybindings.set("del", "Delete Notification");
             keybindings.set("shift del", "Delete All Notifications");
+            keybindings.set("ctrl del", "Delete All Notifications of the App");
 
             return keybindings;
         }
@@ -559,7 +561,9 @@ namespace Ilia {
                 return true;
 
             if (event.keyval == 65535) {
-                if ((event.state & Gdk.ModifierType.SHIFT_MASK) == Gdk.ModifierType.SHIFT_MASK)
+                if ((event.state & Gdk.ModifierType.CONTROL_MASK) != 0)
+                    delete_app_notifications();
+                else if ((event.state & Gdk.ModifierType.SHIFT_MASK) == Gdk.ModifierType.SHIFT_MASK)
                     delete_all_notifications();
                 else
                     delete_selected_notification();
@@ -661,6 +665,77 @@ namespace Ilia {
             place_view_later(null);
 
             load_notifications.begin();
+        }
+
+        /*
+         * Delete every notification of the highlighted notification's app, including those the
+         * filter hides and those that came after the list was loaded: the daemon removes all
+         * notifications whose application is that name.
+         */
+        private void delete_app_notifications() {
+            Gtk.TreeIter iter;
+            if (!get_highlighted(out iter) || is_status_row(filter, iter))
+                return;
+
+            string application;
+            filter.@get(iter, ITEM_VIEW_COLUMN_APP, out application);
+
+            // The highlight goes to the next notification on show of another app, else the last row
+            Gtk.TreeRowReference ? next_row = null;
+            Gtk.TreeIter next = iter;
+            while (next_row == null && filter.iter_next(ref next)) {
+                string next_application;
+                filter.@get(next, ITEM_VIEW_COLUMN_APP, out next_application);
+                if (next_application != application)
+                    next_row = new Gtk.TreeRowReference(filter, filter.get_path(next));
+            }
+
+            try {
+                if (RoficationClient.app_name_survives_request(application)) {
+                    rofi_client.delete_notification_by_app(application);
+                } else {
+                    string[] ids = app_notification_ids(application);
+                    if (ids.length == 0)
+                        return;
+                    rofi_client.delete_notifications_by_ids(ids);
+                }
+            } catch (GLib.Error err) {
+                stderr.printf("Error: delete_app_notifications failed: %s\n", err.message);
+                show_status(STATUS_DELETE_APP_FAILED, err.message);
+                return;
+            }
+
+            // The app's rows leave at once, those the filter hides too; the status row stays
+            Gtk.TreeIter child;
+            bool more = model.get_iter_first(out child);
+            while (more) {
+                string row_application;
+                model.@get(child, ITEM_VIEW_COLUMN_APP, out row_application);
+                if (!is_status_row(model, child) && row_application == application)
+                    more = model.remove(ref child);
+                else
+                    more = model.iter_next(ref child);
+            }
+            if (next_row != null && next_row.valid())
+                highlight_path(next_row.get_path());
+            else
+                highlight_row_at(int.MAX);
+
+            load_notifications.begin();
+        }
+
+        // The usable ids of the loaded notifications of application, whether on show or not
+        private string[] app_notification_ids(string application) {
+            string[] ids = {};
+            Gtk.TreeIter iter;
+            for (bool more = model.get_iter_first(out iter); more; more = model.iter_next(ref iter)) {
+                int64 id;
+                string row_application;
+                model.@get(iter, ITEM_VIEW_COLUMN_ID, out id, ITEM_VIEW_COLUMN_APP, out row_application);
+                if (!is_status_row(model, iter) && id > 0 && row_application == application)
+                    ids += id.to_string();
+            }
+            return ids;
         }
 
         // launch a desktop app; on failure say so in the list and stay open

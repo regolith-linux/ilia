@@ -202,8 +202,6 @@ namespace Ilia {
             keybindings.set("right", "Show Actions");
             keybindings.set("left", "Hide Actions");
             keybindings.set("ctrl+f", "Add or Remove Favorite");
-            keybindings.set("alt+up", "Move Favorite Up");
-            keybindings.set("alt+down", "Move Favorite Down");
             keybindings.set("ctrl+enter", "Launch on a New Workspace");
 
             return keybindings;
@@ -300,11 +298,6 @@ namespace Ilia {
                 toggle_selected_favorite();
                 return true;
             }
-            if ((key.keyval == Gdk.Key.Up || key.keyval == Gdk.Key.Down) && only_alt(key)) {
-                // Taken even when the favourite cannot move, so that the selection does not move instead
-                move_selected_favorite(key.keyval == Gdk.Key.Up);
-                return true;
-            }
             if (key.keyval == Gdk.Key.Right)
                 return on_right_key();
             if (key.keyval == Gdk.Key.Left)
@@ -326,12 +319,6 @@ namespace Ilia {
         private static bool only_control(Gdk.EventKey key) {
             return (key.state & Gdk.ModifierType.CONTROL_MASK) != 0
                    && (key.state & (Gdk.ModifierType.MOD1_MASK | Gdk.ModifierType.SUPER_MASK)) == 0;
-        }
-
-        // Alt held, without Control or Super
-        private static bool only_alt(Gdk.EventKey key) {
-            return (key.state & Gdk.ModifierType.MOD1_MASK) != 0
-                   && (key.state & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.SUPER_MASK)) == 0;
         }
 
         // The AppMatch of the highlighted row, or null when no row is highlighted
@@ -363,33 +350,6 @@ namespace Ilia {
                 return;
 
             settings.set_strv("favorite-apps", toggle_favorite(settings.get_strv("favorite-apps"), id));
-            GLib.Settings.sync();
-        }
-
-        /**
-         * Move the highlighted favourite before the favourite shown above it, or after the one
-         * shown below it, as stored now. Nothing moves while the filter holds words, which may
-         * leave out favourites between the two; nor when the highlighted app is no favourite, or
-         * no favourite is shown on that side of it.
-         */
-        private void move_selected_favorite(bool up) {
-            Gtk.TreeModel selected_model;
-            Gtk.TreeIter selected;
-            if (!item_view.get_selection().get_selected(out selected_model, out selected) || ranked_words.length > 0)
-                return;
-
-            // Without words the favourites come first, so the neighbouring favourite is the neighbouring row
-            Gtk.TreeIter neighbor = selected;
-            if (!(up ? filter.iter_previous(ref neighbor) : filter.iter_next(ref neighbor)))
-                return;
-            AppMatch match;
-            filter.@get(selected, ITEM_VIEW_COLUMN_MATCH, out match);
-            AppMatch neighbor_match;
-            filter.@get(neighbor, ITEM_VIEW_COLUMN_MATCH, out neighbor_match);
-            if (!favorite_ranks.contains(match.id) || !favorite_ranks.contains(neighbor_match.id))
-                return;
-
-            settings.set_strv("favorite-apps", move_favorite(settings.get_strv("favorite-apps"), match.id, neighbor_match.id, up));
             GLib.Settings.sync();
         }
 
@@ -1003,8 +963,8 @@ namespace Ilia {
          * Sort function for the application list
          *
          * With a filter, app rows go by the tiers of compare_app_matches(), favourites first in
-         * each, an app that the filter lists actions of by the best of it and them; without one,
-         * favourites first and then the rest by the testable compare_desktop_apps utility
+         * each, by name, an app that the filter lists actions of by the best of it and them; without one,
+         * favourites first, by name, and then the rest by the testable compare_desktop_apps utility
          * function. With a colon, the apps go in the order the words before it give them. The
          * actions under an app keep the order of its entry.
          */
@@ -1037,7 +997,8 @@ namespace Ilia {
             model.@get(a, ITEM_VIEW_COLUMN_APPINFO, out app_a);
             model.@get(b, ITEM_VIEW_COLUMN_APPINFO, out app_b);
 
-            int by_favorite = compare_favorites(app_a.get_id(), app_b.get_id(), favorite_ranks);
+            int by_favorite = compare_favorites(app_a.get_id(), fold_text(app_a.get_name()),
+                                                app_b.get_id(), fold_text(app_b.get_name()), favorite_ranks);
             if (by_favorite != 0)
                 return by_favorite;
 

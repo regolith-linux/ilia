@@ -857,34 +857,30 @@ public void test_favorite_lists() {
     assert (string.joinv(",", Ilia.toggle_favorite(stored, "b.desktop")) == "gone.desktop,a.desktop,c.desktop");
     assert (string.joinv(",", Ilia.toggle_favorite(new string[] {}, "a.desktop")) == "a.desktop");
     assert (Ilia.toggle_favorite({ "a.desktop", "a.desktop" }, "a.desktop").length == 0);
-
-    // Moving places the id directly before or after the other, and leaves the rest in order
-    assert (string.joinv(",", Ilia.move_favorite(stored, "c.desktop", "a.desktop", true)) == "b.desktop,gone.desktop,c.desktop,a.desktop");
-    assert (string.joinv(",", Ilia.move_favorite(stored, "b.desktop", "a.desktop", false)) == "gone.desktop,a.desktop,b.desktop,c.desktop");
-    assert (string.joinv(",", Ilia.move_favorite(stored, "a.desktop", "b.desktop", true)) == "a.desktop,b.desktop,gone.desktop,c.desktop");
-    assert (string.joinv(",", Ilia.move_favorite(stored, "a.desktop", "c.desktop", false)) == "b.desktop,gone.desktop,c.desktop,a.desktop");
-    // An id that is not listed moves nothing
-    assert (string.joinv(",", Ilia.move_favorite(stored, "x.desktop", "a.desktop", true)) == "b.desktop,gone.desktop,a.desktop,c.desktop");
-    assert (string.joinv(",", Ilia.move_favorite(stored, "a.desktop", "x.desktop", false)) == "b.desktop,gone.desktop,a.desktop,c.desktop");
 }
 
 public void test_compare_favorites() {
+    // Stored as z, code, firefox: favourites go by name all the same
     var ranks = Ilia.rank_favorites({ "z.desktop", "code.desktop", "firefox.desktop" });
-    assert (Ilia.compare_favorites("code.desktop", "other.desktop", ranks) < 0);
-    assert (Ilia.compare_favorites("other.desktop", "code.desktop", ranks) > 0);
-    assert (Ilia.compare_favorites("code.desktop", "z.desktop", ranks) > 0);
-    assert (Ilia.compare_favorites("code.desktop", "code.desktop", ranks) == 0);
-    assert (Ilia.compare_favorites("a.desktop", "b.desktop", ranks) == 0);
+    assert (Ilia.compare_favorites("code.desktop", "code editor", "other.desktop", "a tool", ranks) < 0);
+    assert (Ilia.compare_favorites("other.desktop", "a tool", "code.desktop", "code editor", ranks) > 0);
+    assert (Ilia.compare_favorites("z.desktop", "zone", "code.desktop", "code editor", ranks) > 0);
+    assert (Ilia.compare_favorites("code.desktop", "code editor", "z.desktop", "zone", ranks) < 0);
+    // The same name: by desktop id
+    assert (Ilia.compare_favorites("z.desktop", "firefox", "firefox.desktop", "firefox", ranks) > 0);
+    assert (Ilia.compare_favorites("code.desktop", "code editor", "code.desktop", "code editor", ranks) == 0);
+    assert (Ilia.compare_favorites("a.desktop", "a", "b.desktop", "b", ranks) == 0);
 
     var counts = new GLib.HashTable<string, int>(GLib.str_hash, GLib.str_equal);
     counts.insert("codec.desktop", 5);
     var code = ranked_app("code.desktop", "Code Editor", null, "", "co");
     var codec = ranked_app("codec.desktop", "Codec Tool", null, "", "co");
     var z = ranked_app("z.desktop", "Copy Zone", null, "", "co");
-    // Inside a tier favourites come first, in stored order, whatever the launches
+    // Inside a tier favourites come first, by name, whatever the launches and the stored order
     assert (Ilia.compare_app_matches(code, codec, counts) > 0);
     assert (Ilia.compare_app_matches(code, codec, counts, ranks) < 0);
-    assert (Ilia.compare_app_matches(z, code, counts, ranks) < 0);
+    assert (Ilia.compare_app_matches(code, z, counts, ranks) < 0);
+    assert (Ilia.compare_app_matches(z, codec, counts, ranks) < 0);
     // The tiers come first: a favourite matched through a keyword stays after a name match
     var firefox = ranked_app("firefox.desktop", "Firefox", null, "code", "code");
     var barcode = ranked_app("barcode.desktop", "Barcode Reader", null, "", "code");

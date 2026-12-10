@@ -163,10 +163,6 @@ namespace Ilia {
                             return true;
                         }
                     }
-                    if (key.keyval == Gdk.Key.Up || key.keyval == Gdk.Key.Down) { // Page action, else the selection moves
-                        if (dialog_pages[active_page].key_event(key))
-                            return true;
-                    }
                     if (key.keyval == '+') { // Expand dialog
                         change_size(128);
                         return true;

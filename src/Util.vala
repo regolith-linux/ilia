@@ -1371,7 +1371,7 @@ namespace Ilia {
     /**
      * Order two apps ranked for the same, non-empty filter
      *
-     * Lower tiers first. Inside a tier favourites come first, in their stored order; then
+     * Lower tiers first. Inside a tier favourites come first, by name; then
      * the app launched more often, except that subsequence matches go by span first; then
      * the folded names in code-point order, then the desktop ids.
      *
@@ -1383,9 +1383,11 @@ namespace Ilia {
         if (a.tier != b.tier)
             return a.tier < b.tier ? -1 : 1;
 
-        // An action ranks as a favourite when its app is one
+        // An action ranks as a favourite when its app is one, and by its app's name
         if (favorite_ranks != null) {
-            int by_favorite = compare_favorites((a.app ?? a).id, (b.app ?? b).id, favorite_ranks);
+            unowned AppMatch app_a = a.app ?? a;
+            unowned AppMatch app_b = b.app ?? b;
+            int by_favorite = compare_favorites(app_a.id, app_a.name, app_b.id, app_b.name, favorite_ranks);
             if (by_favorite != 0)
                 return by_favorite;
         }
@@ -1420,14 +1422,18 @@ namespace Ilia {
     }
 
     /**
-     * Order two desktop ids as favourites: a favourite before an app that is not one,
-     * and favourites in their stored order
+     * Order two apps as favourites: a favourite before an app that is not one, and
+     * favourites by name, alphabetically: the folded names in code-point order, then the
+     * desktop ids. The order of the favorite-apps list does not count.
      *
-     * @param favorite_ranks The favourites' places, from rank_favorites()
+     * @param a_name The name of app a, folded with fold_text()
+     * @param b_name The name of app b, folded with fold_text()
+     * @param favorite_ranks The favourites, from rank_favorites()
      * @return a negative value if a comes first, a positive one if b does, 0 if neither
      *         is a favourite or both are the same one
      */
-    public static int compare_favorites(string a_id, string b_id, HashTable<string, int> favorite_ranks) {
+    public static int compare_favorites(string a_id, string a_name, string b_id, string b_name,
+                                        HashTable<string, int> favorite_ranks) {
         bool a_favorite = favorite_ranks.contains(a_id);
         bool b_favorite = favorite_ranks.contains(b_id);
         if (a_favorite != b_favorite)
@@ -1435,9 +1441,11 @@ namespace Ilia {
         if (!a_favorite)
             return 0;
 
-        int a_rank = favorite_ranks.get(a_id);
-        int b_rank = favorite_ranks.get(b_id);
-        return a_rank < b_rank ? -1 : (a_rank > b_rank ? 1 : 0);
+        int by_name = strcmp(a_name, b_name);
+        if (by_name != 0)
+            return by_name < 0 ? -1 : 1;
+        int by_id = strcmp(a_id, b_id);
+        return by_id < 0 ? -1 : (by_id > 0 ? 1 : 0);
     }
 
     /**
@@ -1469,32 +1477,6 @@ namespace Ilia {
         if (!(id in favorites))
             toggled += id;
         return toggled;
-    }
-
-    /**
-     * The favorite-apps list after moving a favourite next to another: directly before
-     * it, or directly after it
-     *
-     * @param before True to place id before neighbor, false to place it after
-     * @return the new list, with each id once as unique_favorites() gives it, and the
-     *         other ids in their order; that list unchanged if either id is not listed
-     */
-    public static string[] move_favorite(string[] favorites, string id, string neighbor, bool before) {
-        string[] unique = unique_favorites(favorites);
-        if (!(id in unique) || !(neighbor in unique) || id == neighbor)
-            return unique;
-
-        string[] moved = {};
-        foreach (unowned string favorite in unique) {
-            if (favorite == id)
-                continue;
-            if (favorite == neighbor && before)
-                moved += id;
-            moved += favorite;
-            if (favorite == neighbor && !before)
-                moved += id;
-        }
-        return moved;
     }
 
     /**

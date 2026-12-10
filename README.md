@@ -136,7 +136,7 @@ Ilia supports the following configuration via gsettings under the namespace `org
 - hidden-apps: desktop file ids of applications never listed on the Applications page; `*` and `?` work as wildcards. `<desktop file id>#<action id>` leaves out one action of an application. Ctrl+Delete on the Applications page adds the highlighted application or action
 - notification-sort-order: sort notifications by timestamp, `desc` for newest first (default) or `asc` for oldest first
 - show-help: whether ilia has a help page (on by default). When it is off, a single page is shown without a tab row. The `--no-help` option leaves the help page out whatever this key says
-- favorite-apps: desktop file ids of applications listed first on the Applications page, in this order. Ctrl+f on the Applications page adds the highlighted application or removes it, and Alt+Up and Alt+Down move it among the favourites
+- favorite-apps: desktop file ids of applications listed first on the Applications page, in this order, with their names in a slightly heavier font. Ctrl+f on the Applications page adds the highlighted application or removes it, and Alt+Up and Alt+Down move it among the favourites
 
 When text is typed on the Applications page, the best name matches come first: the name equal to the text, then names starting with it, names with a word starting with each typed word, names containing each word, then matches through the generic name, and then through keywords or the comment. Within each group, favourites come first, then more frequently launched applications. On every page, matching ignores case and accents: `cafe` finds `Café` and `strasse` finds `Straße`.
 

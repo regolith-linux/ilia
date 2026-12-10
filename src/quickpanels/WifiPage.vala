@@ -1,4 +1,51 @@
 namespace Ilia {
+    // The errors a NetworkManager secret agent answers with (NMSecretAgentError)
+    [DBus (name = "org.freedesktop.NetworkManager.SecretAgent")]
+    public errordomain SecretAgentError {
+        [DBus (name = "Failed")]
+        FAILED,
+        [DBus (name = "UserCanceled")]
+        USER_CANCELED,
+        [DBus (name = "AgentCanceled")]
+        AGENT_CANCELED,
+        [DBus (name = "NoSecrets")]
+        NO_SECRETS
+    }
+
+    /**
+     * The Wi-Fi page as a NetworkManager secret agent, while it is open. NetworkManager
+     * asks the agent of the process that started a connection before any other, so a
+     * password it needs for a connection ilia started is asked on ilia's password page,
+     * instead of in the system's prompt, which would take the focus and so close ilia.
+     */
+    [DBus (name = "org.freedesktop.NetworkManager.SecretAgent")]
+    class WifiSecretAgent : GLib.Object {
+        private unowned WifiPage page;
+
+        public WifiSecretAgent (WifiPage page) {
+            this.page = page;
+        }
+
+        public async HashTable<string, HashTable<string, Variant> > get_secrets(HashTable<string, HashTable<string, Variant> > connection,
+                                                                                ObjectPath connection_path, string setting_name,
+                                                                                string[] hints, uint32 flags) throws SecretAgentError, DBusError, IOError {
+            return yield page.provide_secrets(connection, connection_path, setting_name, flags);
+        }
+
+        public void cancel_get_secrets(ObjectPath connection_path, string setting_name) throws SecretAgentError, DBusError, IOError {
+            page.withdraw_secrets(connection_path, setting_name);
+        }
+
+        // ilia keeps no secrets: NetworkManager goes on to the next agent, which may
+        public void save_secrets(HashTable<string, HashTable<string, Variant> > connection, ObjectPath connection_path) throws SecretAgentError, DBusError, IOError {
+            throw new SecretAgentError.FAILED("ilia does not keep secrets");
+        }
+
+        public void delete_secrets(HashTable<string, HashTable<string, Variant> > connection, ObjectPath connection_path) throws SecretAgentError, DBusError, IOError {
+            throw new SecretAgentError.FAILED("ilia does not keep secrets");
+        }
+    }
+
     /**
      * Joins and leaves wireless networks through NetworkManager on the system bus.
      *
@@ -9,7 +56,10 @@ namespace Ilia {
      *
      * A secured network's password is typed on a page of its own, nested under the list:
      * it has a back button and hides the filter entry, and it is used from the keyboard
-     * alone (see take_key()). Joining follows the new connection until
+     * alone (see take_key()). While the page is open it is also NetworkManager's secret
+     * agent for the connections it starts (see provide_secrets()): a saved password that
+     * is refused is asked for again there, and ilia never makes way for the system's
+     * password prompt. Joining follows the new connection until
      * NetworkManager reports it connected or failed; a wrong password brings that view
      * back with the error.
      */
@@ -45,6 +95,17 @@ namespace Ilia {
         public const string STATE_SECURED = "Secured";
 
         public const string WRONG_PASSWORD = "Wrong password";
+        public const string SAVED_PASSWORD_REFUSED = "The saved password was not accepted";
+
+        private const string AGENT_MANAGER_PATH = "/org/freedesktop/NetworkManager/AgentManager";
+        private const string AGENT_MANAGER_IFACE = "org.freedesktop.NetworkManager.AgentManager";
+        // NetworkManager calls every agent at this path
+        private const string AGENT_PATH = "/org/freedesktop/NetworkManager/SecretAgent";
+        private const string AGENT_IDENTIFIER = "org.regolith-linux.ilia";
+        private const string WIRELESS_SECURITY = "802-11-wireless-security";
+        // NMSecretAgentGetSecretsFlags
+        public const uint SECRETS_ALLOW_INTERACTION = 0x1;
+        public const uint SECRETS_REQUEST_NEW = 0x2;
 
         private const string NOT_AVAILABLE = "Wi-Fi is not available";
         private const string NO_ADAPTER = "No Wi-Fi adapter";
@@ -99,6 +160,24 @@ namespace Ilia {
         // The connections deleted after a failed join, which a reading may still list
         private GenericSet<string> deleted_connections = new GenericSet<string>(str_hash, str_equal);
 
+        // A password NetworkManager is waiting for; the password page answers it
+        private class SecretRequest {
+            public string connection_path;
+            public string setting_name;
+            public string ? password = null;
+            public SourceFunc resume;
+        }
+
+        private WifiSecretAgent ? agent = null;
+        private uint agent_object = 0;
+        private bool agent_registered = false;
+        // The request the password page is shown for; null when it is shown for ilia's own join, or not at all
+        private SecretRequest ? secret_request = null;
+        // The connection ilia gave a password for during the running join: asked again, that password was wrong
+        private string ? answered_connection = null;
+        // The password page was left during the running join: its failure for want of secrets is no failure
+        private bool secrets_cancelled = false;
+
         // The password view, and the network it is for; null while it is not shown
         private string ? password_key = null;
         private Gtk.Box password_view;
@@ -130,7 +209,7 @@ namespace Ilia {
         }
 
         public override string get_help() {
-            return "This page lists the wireless networks around, connected ones first, then by signal strength, with their security and state. Enter on a network leaves it when it is connected, and joins it otherwise. A secured network that has no saved password, or whose saved password is refused, asks for it on a password page of its own; Escape goes back from there to the list. The row shows the progress and the result, and ilia stays open: only Escape on the list, Super or moving the focus away closes it. When Wi-Fi is off the only row is \"Turn Wi-Fi on\".";
+            return "This page lists the wireless networks around, connected ones first, then by signal strength, with their security and state. Enter on a network leaves it when it is connected, and joins it otherwise. A secured network that has no saved password, or whose saved password is refused, asks for it on a password page of its own, here rather than in the system's password prompt; Escape goes back from there to the list. The row shows the progress and the result. Choosing a network never closes ilia: only Escape on the list, Super, or the focus moving to another window does. When Wi-Fi is off the only row is \"Turn Wi-Fi on\".";
         }
 
 
@@ -156,7 +235,126 @@ namespace Ilia {
                 return;
             }
             follow_service(NM);
+            register_agent.begin();
             yield refresh();
+        }
+
+        // Answer NetworkManager's password requests while the page is open (see provide_secrets())
+        private async void register_agent() {
+            try {
+                agent = new WifiSecretAgent(this);
+                agent_object = bus.register_object(AGENT_PATH, agent);
+                yield call(NM, AGENT_MANAGER_PATH, AGENT_MANAGER_IFACE, "RegisterWithCapabilities",
+                           new Variant("(su)", AGENT_IDENTIFIER, 0), null, ACTION_TIMEOUT_MS);
+                agent_registered = true;
+            } catch (GLib.Error err) {
+                stderr.printf("ilia: Wi-Fi passwords NetworkManager needs are asked by the system, not by ilia: %s\n", panel_error_message(err));
+            }
+            if (left)
+                leaving();
+        }
+
+        // Stop answering for NetworkManager. The launcher is leaving: do not wait for replies
+        protected override void leaving() {
+            if (bus == null)
+                return;
+            if (agent_registered) {
+                agent_registered = false;
+                var message = new DBusMessage.method_call(NM, AGENT_MANAGER_PATH, AGENT_MANAGER_IFACE, "Unregister");
+                message.set_flags(DBusMessageFlags.NO_REPLY_EXPECTED);
+                try {
+                    bus.send_message(message, DBusSendMessageFlags.NONE, null);
+                    bus.flush_sync(null);
+                } catch (GLib.Error err) {
+                }
+            }
+            if (agent_object != 0) {
+                bus.unregister_object(agent_object);
+                agent_object = 0;
+            }
+        }
+
+        /**
+         * Whether ilia asks for the secrets NetworkManager requests: the password (psk) of a
+         * WPA or WPA3 personal network, when NetworkManager allows asking the user. Others,
+         * such as 802.1X or VPN secrets, go to the next agent.
+         */
+        public static bool asks_for_secrets(string setting_name, string key_mgmt, uint flags) {
+            return setting_name == WIRELESS_SECURITY && (key_mgmt == "wpa-psk" || key_mgmt == "sae")
+                   && (flags & SECRETS_ALLOW_INTERACTION) != 0;
+        }
+
+        /**
+         * The error the password page shows for a request from NetworkManager: none for a
+         * first request; for a new password (the one it had was refused), "Wrong password"
+         * when ilia gave the refused one, else the saved password was not accepted.
+         */
+        public static string ? secret_prompt_error(uint flags, bool answered_before) {
+            if ((flags & SECRETS_REQUEST_NEW) == 0)
+                return null;
+            return answered_before ? WRONG_PASSWORD + ". Try again." : SAVED_PASSWORD_REFUSED;
+        }
+
+        /**
+         * NetworkManager asks for the secrets of a connection (see WifiSecretAgent). For a
+         * listed network's password the password page asks for it, and the request waits
+         * until it is typed (the reply), the page is left (UserCanceled: NetworkManager asks
+         * no other agent, and the join fails) or NetworkManager withdraws it. Anything else
+         * is answered NoSecrets at once, and NetworkManager asks the next agent.
+         */
+        internal async HashTable<string, HashTable<string, Variant> > provide_secrets(HashTable<string, HashTable<string, Variant> > connection,
+                                                                                    string connection_path, string setting_name,
+                                                                                    uint flags) throws SecretAgentError, DBusError, IOError {
+            var wireless = connection.lookup("802-11-wireless");
+            var security = connection.lookup(WIRELESS_SECURITY);
+            Variant ? ssid = wireless != null ? wireless.lookup("ssid") : null;
+            Variant ? key_mgmt = security != null ? security.lookup("key-mgmt") : null;
+            Network ? network = null;
+            if (ssid != null && ssid.is_of_type(new VariantType("ay")))
+                network = networks.lookup(ssid_key(ssid.get_data_as_bytes()));
+            string management = key_mgmt != null && key_mgmt.is_of_type(VariantType.STRING) ? key_mgmt.get_string() : "";
+            // One question at a time, and not over a password typed for ilia's own join
+            if (!asks_for_secrets(setting_name, management, flags) || network == null || left || password_key != null)
+                throw new SecretAgentError.NO_SECRETS("ilia asks only for the password of a network it lists");
+
+            var request = new SecretRequest();
+            request.connection_path = connection_path;
+            request.setting_name = setting_name;
+            request.resume = provide_secrets.callback;
+            show_password_view(network, secret_prompt_error(flags, answered_connection == connection_path));
+            secret_request = request;
+            yield;
+
+            if (request.password == null)
+                throw new SecretAgentError.USER_CANCELED("Cancelled in ilia");
+            answered_connection = connection_path;
+            var secrets = new HashTable<string, Variant>(str_hash, str_equal);
+            secrets.insert("psk", new Variant.string(request.password));
+            var reply = new HashTable<string, HashTable<string, Variant> >(str_hash, str_equal);
+            reply.insert(setting_name, secrets);
+            return reply;
+        }
+
+        // NetworkManager no longer needs the password it asked for: back to the list
+        internal void withdraw_secrets(string connection_path, string setting_name) {
+            if (secret_request == null || secret_request.connection_path != connection_path || secret_request.setting_name != setting_name)
+                return;
+            var request = secret_request;
+            secret_request = null;
+            hide_password_view();
+            request.resume();
+        }
+
+        // Answer the request the password page was shown for: with the password, or none when the user went back
+        private void answer_secret_request(string ? password) {
+            var request = secret_request;
+            if (request == null)
+                return;
+            secret_request = null;
+            request.password = password;
+            if (password == null)
+                secrets_cancelled = true;
+            request.resume();
         }
 
         protected override async GenericArray<PanelRow> ? read_rows() {
@@ -400,6 +598,7 @@ namespace Ilia {
         private async void connect_saved(Network network, bool password_typed = false) {
             if (!begin_action(network.key, "Connecting…"))
                 return;
+            start_join();
             Outcome outcome;
             try {
                 var reply = yield call(NM, NM_PATH, NM_IFACE, "ActivateConnection",
@@ -421,6 +620,7 @@ namespace Ilia {
         private async void connect_new(Network network, string ? password) {
             if (!begin_action(network.key, "Connecting…"))
                 return;
+            start_join();
             var settings = new VariantBuilder(new VariantType("a{sa{sv}}"));
             var wireless = new VariantBuilder(VariantType.VARDICT);
             wireless.add("{sv}", "ssid", new Variant.from_bytes(new VariantType("ay"), network.ssid, true));
@@ -500,6 +700,12 @@ namespace Ilia {
             }
         }
 
+        // A join starts: no password given for it yet, and none refused
+        private void start_join() {
+            answered_connection = null;
+            secrets_cancelled = false;
+        }
+
         // Show how joining ended: connected, the password asked for again, or the reason it failed
         private void finish_connect(Network network, Outcome outcome, bool password_typed) {
             if (outcome.connected) {
@@ -507,6 +713,16 @@ namespace Ilia {
                 request_refresh();
                 return;
             }
+            // The user went back from the password page NetworkManager asked through: the row stays as it was
+            if (secrets_cancelled) {
+                secrets_cancelled = false;
+                action_succeeded();
+                request_refresh();
+                return;
+            }
+            // The password given on the password page for NetworkManager's request was the one refused
+            if (answered_connection != null)
+                password_typed = true;
             string ? prompt_error = reprompt_error(outcome, password_typed);
             if (prompt_error != null && !left) {
                 actions.clear();
@@ -594,6 +810,9 @@ namespace Ilia {
             if (done.length == 0) {
                 waiting = true;
                 timeout_source = Timeout.add_seconds(ACTIVATION_TIMEOUT_S, () => {
+                    // The password page is waiting for the user, and NetworkManager for it
+                    if (secret_request != null)
+                        return Source.CONTINUE;
                     timeout_source = 0;
                     done.add(new Outcome(false, "No answer from the network"));
                     if (waiting) {
@@ -902,13 +1121,14 @@ namespace Ilia {
             password_entry.grab_focus();
         }
 
-        // Back to the list, the network of the password page highlighted
+        // Back to the list, the network of the password page highlighted; a request from NetworkManager is cancelled
         private void hide_password_view() {
             string ? key = password_key;
             password_key = null;
             password_entry.text = "";
             show_view("list");
             highlight(key);
+            answer_secret_request(null);
         }
 
         // Connect with the password typed; an invalid one says why and stays
@@ -919,6 +1139,15 @@ namespace Ilia {
             if (!is_valid_password(password)) {
                 password_error_label.label = "A password has 8 to 63 characters, or 64 hexadecimal digits";
                 password_error.show();
+                return;
+            }
+            // NetworkManager asked for it: the join it is part of goes on
+            if (secret_request != null) {
+                var request = secret_request;
+                secret_request = null;
+                hide_password_view();
+                secret_request = request;
+                answer_secret_request(password);
                 return;
             }
             var network = networks.lookup(password_key);

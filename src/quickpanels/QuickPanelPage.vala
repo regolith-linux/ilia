@@ -448,12 +448,15 @@ namespace Ilia {
 
         /**
          * Show the view named name in place of the list ("list" for the list). The filter
-         * entry keeps its text, and takes none while another view is shown.
+         * entry keeps its text, and is hidden while another view is shown: that view is a
+         * step of its own, not something the filter applies to.
          */
         protected void show_view(string name) {
             stack.visible_child_name = name;
-            entry.sensitive = name == "list";
-            if (name == "list")
+            bool list = name == "list";
+            entry.sensitive = list;
+            entry.visible = list && has_filter();
+            if (list)
                 item_view.grab_focus();
         }
 

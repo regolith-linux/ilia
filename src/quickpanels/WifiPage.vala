@@ -7,8 +7,9 @@ namespace Ilia {
      * for the network (on a tie the first one listed, devices in NetworkManager's order),
      * and its device is the network's device.
      *
-     * A secured network's password is typed in a view of its own, shown in place of the
-     * list, never in the filter entry. Joining follows the new connection until
+     * A secured network's password is typed on a page of its own, nested under the list:
+     * it has a back button and hides the filter entry, and it is used from the keyboard
+     * alone (see take_key()). Joining follows the new connection until
      * NetworkManager reports it connected or failed; a wrong password brings that view
      * back with the error.
      */
@@ -107,7 +108,18 @@ namespace Ilia {
         private Gtk.Entry password_entry;
         private Gtk.Box password_error;
         private Gtk.Label password_error_label;
+        private Gtk.Label password_breadcrumb;
+        private Gtk.CheckButton reveal_check;
         private Gtk.Button connect_button;
+        private Gtk.Button back_button;
+
+        // What a key does on the password page
+        public enum PasswordKey {
+            FOCUS_NEXT,
+            FOCUS_PREVIOUS,
+            ACTIVATE,
+            TYPE
+        }
 
         public override string get_name() {
             return "<u>W</u>i-Fi";
@@ -133,7 +145,8 @@ namespace Ilia {
         public override HashTable<string, string> ? get_keybindings() {
             var keybindings = new HashTable<string, string ?>(str_hash, str_equal);
             keybindings.set("enter", "Connect or Disconnect");
-            keybindings.set("escape", "Close, or Leave the Password Field");
+            keybindings.set("escape", "Close, or Back from the Password Page");
+            keybindings.set("tab, shift+tab", "Move Between Controls on the Password Page");
             return keybindings;
         }
 
@@ -636,7 +649,7 @@ namespace Ilia {
             }
         }
 
-        // Escape leaves the password view for the list
+        // Escape leaves the password page for the list
         public override bool cancel() {
             if (password_key == null)
                 return false;
@@ -645,29 +658,137 @@ namespace Ilia {
         }
 
         public override void show() {
-            if (password_key != null)
-                password_entry.grab_focus_without_selecting();
-            else
+            if (password_key != null) {
+                // Back from the help page: the password page still hides the filter entry
+                entry.visible = false;
+                entry.sensitive = false;
+                password_focus_widget().grab_focus();
+            } else {
                 base.show();
+            }
         }
 
-        // Every key goes to the password field while it is shown; Enter connects
+        /**
+         * What a key does on the password page, given whether the focus is in the password
+         * field: Tab, Shift+Tab and the up and down arrows move the focus between the field,
+         * "Show password", Connect and the back button; Enter, and Space outside the field,
+         * press the control that has the focus (Enter in the field connects); any other key
+         * goes to the field, which takes the focus back for keys that type.
+         */
+        public static PasswordKey password_key_action(uint keyval, bool in_field) {
+            switch (keyval) {
+                case Gdk.Key.Tab:
+                case Gdk.Key.KP_Tab:
+                case Gdk.Key.Down:
+                case Gdk.Key.KP_Down:
+                    return PasswordKey.FOCUS_NEXT;
+                case Gdk.Key.ISO_Left_Tab:
+                case Gdk.Key.Up:
+                case Gdk.Key.KP_Up:
+                    return PasswordKey.FOCUS_PREVIOUS;
+                case Gdk.Key.Return:
+                case Gdk.Key.KP_Enter:
+                case Gdk.Key.ISO_Enter:
+                    return PasswordKey.ACTIVATE;
+                case Gdk.Key.space:
+                case Gdk.Key.KP_Space:
+                    return in_field ? PasswordKey.TYPE : PasswordKey.ACTIVATE;
+                default:
+                    return PasswordKey.TYPE;
+            }
+        }
+
+        // The place in a ring of count controls after (step 1) or before (step -1) current
+        public static int focus_step(int current, int count, int step) {
+            if (count <= 0)
+                return 0;
+            return ((current + step) % count + count) % count;
+        }
+
+        /**
+         * Every key goes to the password page while it is shown: it moves the focus between
+         * its controls, presses one of them, or edits the password (see password_key_action())
+         */
         public override bool take_key(Gdk.EventKey event_key) {
             if (password_key == null)
                 return false;
-            if (is_enter_key(event_key.keyval)) {
-                submit_password();
-                return true;
+            var controls = password_controls();
+            int focused = -1;
+            for (int i = 0; i < controls.length; ++i) {
+                if (controls[i].has_focus)
+                    focused = i;
             }
-            if (!password_entry.has_focus)
-                password_entry.grab_focus_without_selecting();
+            bool in_field = focused <= 0; // The field, or nothing yet
+            // Shift+Tab may arrive as Tab with Shift held
+            uint keyval = event_key.keyval;
+            if (keyval == Gdk.Key.Tab && (event_key.state & Gdk.ModifierType.SHIFT_MASK) != 0)
+                keyval = Gdk.Key.ISO_Left_Tab;
+
             var window = password_entry.get_toplevel() as Gtk.Window;
+            switch (password_key_action(keyval, in_field)) {
+                case PasswordKey.FOCUS_NEXT:
+                case PasswordKey.FOCUS_PREVIOUS:
+                    int step = password_key_action(keyval, in_field) == PasswordKey.FOCUS_NEXT ? 1 : -1;
+                    int next = focus_step(focused < 0 ? 0 : focused, controls.length, step);
+                    // Skip a control that cannot be pressed now, as Connect without a valid password
+                    for (int tries = 0; tries < controls.length && !controls[next].is_sensitive(); ++tries)
+                        next = focus_step(next, controls.length, step);
+                    if (window != null)
+                        window.focus_visible = true;
+                    if (next == 0)
+                        password_entry.grab_focus_without_selecting();
+                    else
+                        controls[next].grab_focus();
+                    return true;
+                case PasswordKey.ACTIVATE:
+                    if (in_field)
+                        submit_password();
+                    else if (controls[focused] is Gtk.ToggleButton)
+                        ((Gtk.ToggleButton) controls[focused]).active = !((Gtk.ToggleButton) controls[focused]).active;
+                    else if (controls[focused] is Gtk.Button)
+                        ((Gtk.Button) controls[focused]).clicked();
+                    return true;
+                default:
+                    break;
+            }
+            // Typing goes to the field, wherever the focus was
+            unichar typed = Gdk.keyval_to_unicode(keyval);
+            bool edits = (typed != 0 && !typed.iscntrl()) || keyval == Gdk.Key.BackSpace || keyval == Gdk.Key.Delete;
+            if (!in_field && edits)
+                password_entry.grab_focus_without_selecting();
             if (window != null)
                 window.propagate_key_event(event_key);
             return true;
         }
 
+        // The controls of the password page in the order Tab goes through them; the field is first
+        private Gtk.Widget[] password_controls() {
+            return { password_entry, reveal_check, connect_button, back_button };
+        }
+
+        // The control to focus when the password page shows again: the field
+        private Gtk.Widget password_focus_widget() {
+            return password_entry;
+        }
+
         protected override void create_views() {
+            // A nested page: a back button to the list and the network it is for, as in GNOME Settings
+            back_button = new Gtk.Button();
+            var back_box = new Gtk.Box(Gtk.Orientation.HORIZONTAL, 4);
+            back_box.pack_start(new Gtk.Image.from_icon_name("go-previous-symbolic", Gtk.IconSize.BUTTON), false, false, 0);
+            back_box.pack_start(new Gtk.Label("Networks"), false, false, 0);
+            back_button.add(back_box);
+            back_button.relief = Gtk.ReliefStyle.NONE;
+            back_button.tooltip_text = "Back to the networks (Escape)";
+            back_button.clicked.connect(() => hide_password_view());
+            password_breadcrumb = new Gtk.Label(null);
+            password_breadcrumb.halign = Gtk.Align.START;
+            password_breadcrumb.ellipsize = Pango.EllipsizeMode.END;
+            password_breadcrumb.get_style_context().add_class("dim-label");
+            var top = new Gtk.Box(Gtk.Orientation.HORIZONTAL, 6);
+            top.pack_start(back_button, false, false, 0);
+            top.pack_start(password_breadcrumb, true, true, 0);
+
             password_icon = new Gtk.Image();
             password_icon.icon_size = Gtk.IconSize.DND;
             password_title = new Gtk.Label(null);
@@ -703,6 +824,12 @@ namespace Ilia {
             password_entry.button_press_event.connect((event) => event.button == 3);
             password_entry.popup_menu.connect(() => true);
 
+            reveal_check = new Gtk.CheckButton.with_label("Show password");
+            reveal_check.toggled.connect(() => {
+                if (reveal_check.active != password_entry.visibility)
+                    set_password_revealed(reveal_check.active);
+            });
+
             password_error_label = new Gtk.Label(null);
             password_error_label.halign = Gtk.Align.START;
             password_error = new Gtk.Box(Gtk.Orientation.HORIZONTAL, 6);
@@ -712,32 +839,35 @@ namespace Ilia {
             password_error_label.show();
             password_error.get_children().foreach((child) => child.show());
 
-            var hint = new Gtk.Label("8 to 63 characters, or 64 hexadecimal digits. Enter connects, Escape goes back.");
-            hint.halign = Gtk.Align.START;
-            hint.xalign = 0;
-            hint.wrap = true;
-            hint.get_style_context().add_class("dim-label");
+            var length_hint = new Gtk.Label("8 to 63 characters, or 64 hexadecimal digits");
+            length_hint.halign = Gtk.Align.START;
+            length_hint.xalign = 0;
+            length_hint.wrap = true;
+            length_hint.get_style_context().add_class("dim-label");
 
-            var cancel_button = new Gtk.Button.with_label("Cancel");
-            cancel_button.can_focus = false;
-            cancel_button.clicked.connect(() => hide_password_view());
             connect_button = new Gtk.Button.with_label("Connect");
-            connect_button.can_focus = false;
             connect_button.sensitive = false;
             connect_button.get_style_context().add_class("suggested-action");
             connect_button.clicked.connect(() => submit_password());
             var buttons = new Gtk.Box(Gtk.Orientation.HORIZONTAL, 6);
             buttons.halign = Gtk.Align.END;
-            buttons.pack_start(cancel_button, false, false, 0);
             buttons.pack_start(connect_button, false, false, 0);
 
-            password_view = new Gtk.Box(Gtk.Orientation.VERTICAL, 10);
-            password_view.margin = 12;
-            password_view.pack_start(heading, false, false, 0);
-            password_view.pack_start(password_entry, false, false, 0);
-            password_view.pack_start(password_error, false, false, 0);
-            password_view.pack_start(hint, false, false, 0);
-            password_view.pack_start(buttons, false, false, 0);
+            var body = new Gtk.Box(Gtk.Orientation.VERTICAL, 10);
+            body.margin = 12;
+            body.margin_top = 6;
+            body.pack_start(heading, false, false, 0);
+            body.pack_start(password_entry, false, false, 0);
+            body.pack_start(reveal_check, false, false, 0);
+            body.pack_start(password_error, false, false, 0);
+            body.pack_start(length_hint, false, false, 0);
+            body.pack_start(buttons, false, false, 0);
+
+            password_view = new Gtk.Box(Gtk.Orientation.VERTICAL, 0);
+            password_view.margin_top = 4;
+            password_view.margin_start = 4;
+            password_view.pack_start(top, false, false, 0);
+            password_view.pack_start(body, false, false, 0);
             password_view.show_all();
             add_view(password_view, "password");
         }
@@ -745,14 +875,17 @@ namespace Ilia {
         private void set_password_revealed(bool revealed) {
             password_entry.visibility = revealed;
             password_entry.set_icon_from_icon_name(Gtk.EntryIconPosition.SECONDARY, revealed ? "view-conceal-symbolic" : "view-reveal-symbolic");
+            if (reveal_check.active != revealed)
+                reveal_check.active = revealed;
         }
 
         /**
-         * Ask for the password of the network in its own view, with error (such as a wrong
-         * password) under the field. The field starts empty.
+         * Ask for the password of the network on a page of its own, nested under the list,
+         * with error (such as a wrong password) under the field. The field starts empty.
          */
         private void show_password_view(Network network, string ? error) {
             password_key = network.key;
+            password_breadcrumb.label = "Wi-Fi  ›  %s".printf(network.name);
             password_icon.icon_name = signal_icon(network.ap.strength);
             password_title.set_markup("<b>%s</b>".printf(Markup.escape_text("Password for “%s”".printf(network.name))));
             password_details.label = "%s · Signal %u%%".printf(security_label(network.ap.flags, network.ap.wpa_flags, network.ap.rsn_flags), network.ap.strength);
@@ -769,7 +902,7 @@ namespace Ilia {
             password_entry.grab_focus();
         }
 
-        // Back to the list, the network of the password view highlighted
+        // Back to the list, the network of the password page highlighted
         private void hide_password_view() {
             string ? key = password_key;
             password_key = null;

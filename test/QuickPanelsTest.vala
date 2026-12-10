@@ -103,6 +103,38 @@ void test_password_reprompt() {
     assert (Ilia.WifiPage.reprompt_error(new Ilia.WifiPage.Outcome(true), true) == null);
 }
 
+/*
+ * The password page is used from the keyboard alone: Tab, Shift+Tab and the arrows move
+ * between its controls, Enter presses the focused one (connects in the field), Space
+ * presses a control but types in the field, and other keys type
+ */
+void test_password_keys() {
+    var next = Ilia.WifiPage.PasswordKey.FOCUS_NEXT;
+    var previous = Ilia.WifiPage.PasswordKey.FOCUS_PREVIOUS;
+    var activate = Ilia.WifiPage.PasswordKey.ACTIVATE;
+    var type = Ilia.WifiPage.PasswordKey.TYPE;
+    assert (Ilia.WifiPage.password_key_action(Gdk.Key.Tab, true) == next);
+    assert (Ilia.WifiPage.password_key_action(Gdk.Key.Down, false) == next);
+    assert (Ilia.WifiPage.password_key_action(Gdk.Key.ISO_Left_Tab, true) == previous);
+    assert (Ilia.WifiPage.password_key_action(Gdk.Key.Up, false) == previous);
+    assert (Ilia.WifiPage.password_key_action(Gdk.Key.Return, true) == activate);
+    assert (Ilia.WifiPage.password_key_action(Gdk.Key.KP_Enter, false) == activate);
+    assert (Ilia.WifiPage.password_key_action(Gdk.Key.space, false) == activate);
+    assert (Ilia.WifiPage.password_key_action(Gdk.Key.space, true) == type);
+    assert (Ilia.WifiPage.password_key_action('a', true) == type);
+    assert (Ilia.WifiPage.password_key_action(Gdk.Key.Left, true) == type);
+    assert (Ilia.WifiPage.password_key_action(Gdk.Key.BackSpace, false) == type);
+}
+
+// The focus goes round the controls in both directions
+void test_focus_step() {
+    assert (Ilia.WifiPage.focus_step(0, 4, 1) == 1);
+    assert (Ilia.WifiPage.focus_step(3, 4, 1) == 0);
+    assert (Ilia.WifiPage.focus_step(0, 4, -1) == 3);
+    assert (Ilia.WifiPage.focus_step(2, 4, -1) == 1);
+    assert (Ilia.WifiPage.focus_step(0, 0, 1) == 0);
+}
+
 // Invalid UTF-8 in an SSID shows as U+FFFD
 void test_ssid_name() {
     assert (Ilia.WifiPage.ssid_name(bytes_of("Café".data)) == "Café");
@@ -308,6 +340,8 @@ public static int main(string[] args) {
     Test.add_func("/quickpanels/password", test_password);
     Test.add_func("/quickpanels/activation_failure", test_activation_failure);
     Test.add_func("/quickpanels/password_reprompt", test_password_reprompt);
+    Test.add_func("/quickpanels/password_keys", test_password_keys);
+    Test.add_func("/quickpanels/focus_step", test_focus_step);
     Test.add_func("/quickpanels/ssid_name", test_ssid_name);
     Test.add_func("/quickpanels/device_order", test_device_order);
     Test.add_func("/quickpanels/device_state", test_device_state);

@@ -4,7 +4,8 @@ namespace Ilia {
      * its current name, or at its former name when only that one is owned.
      *
      * There are only a few profiles, so the page has no filter: the profiles are listed
-     * with a radio button on the active one, and choosing another moves it.
+     * in GNOME's order (see in_display_order()) with a radio button on the active one, and
+     * choosing another moves it.
      */
     class PowerPage : QuickPanelPage {
         private const string NEW_NAME = "org.freedesktop.UPower.PowerProfiles";
@@ -13,6 +14,8 @@ namespace Ilia {
         private const string OLD_PATH = "/net/hadess/PowerProfiles";
 
         private const string NOT_AVAILABLE = "Power profiles are not available";
+        // The profiles GNOME knows, in the order it shows them
+        private const string[] GNOME_ORDER = { "performance", "balanced", "power-saver" };
 
         // The name, object and interface in use
         private string service_name;
@@ -32,7 +35,7 @@ namespace Ilia {
         }
 
         public override string get_help() {
-            return "This page lists the power profiles, the active one marked. Enter makes the highlighted profile the active one; the mark moves once the change is made.";
+            return "This page lists the power profiles in the order GNOME shows them, Performance, Balanced, Power Saver, with a radio button on the active one. Enter makes the highlighted profile the active one; the radio button moves once the change is made, and ilia stays open.";
         }
 
 
@@ -97,6 +100,7 @@ namespace Ilia {
                         profiles.add(profile.get_string());
                 }
             }
+            profiles = in_display_order(profiles);
             return profile_rows();
         }
 
@@ -130,6 +134,25 @@ namespace Ilia {
             } catch (GLib.Error err) {
                 action_failed(key, panel_error_message(err));
             }
+        }
+
+        /**
+         * The profiles in the order GNOME shows them, from the most power to the least:
+         * Performance, Balanced, Power Saver (GNOME Shell's quick settings reverse the
+         * daemon's list, which goes from power-saver up; GNOME Settings shows the same
+         * order). Profiles ilia does not know follow, in the daemon's order.
+         */
+        public static GenericArray<string> in_display_order(GenericArray<string> listed) {
+            var ordered = new GenericArray<string>();
+            foreach (var known in GNOME_ORDER) {
+                if (listed.find_with_equal_func(known, str_equal))
+                    ordered.add(known);
+            }
+            foreach (var profile in listed.data) {
+                if (!ordered.find_with_equal_func(profile, str_equal))
+                    ordered.add(profile);
+            }
+            return ordered;
         }
 
         // How a profile is named in the list: the three standard ones by title, any other as it is

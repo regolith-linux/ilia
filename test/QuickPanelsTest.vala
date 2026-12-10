@@ -248,6 +248,33 @@ void test_profile_label() {
     assert (Ilia.PowerPage.degraded_description("lap-detected") == "Lowered: the computer is on a lap");
 }
 
+GenericArray<string> strings(string[] items) {
+    var array = new GenericArray<string>();
+    foreach (var item in items)
+        array.add(item);
+    return array;
+}
+
+string joined(GenericArray<string> array) {
+    string[] items = {};
+    foreach (var item in array.data)
+        items += item;
+    return string.joinv(",", items);
+}
+
+/*
+ * Performance, Balanced, Power Saver as GNOME shows them, whatever order the daemon lists
+ * them in (it lists power-saver first); unknown profiles after, in the daemon's order
+ */
+void test_profile_order() {
+    assert (joined(Ilia.PowerPage.in_display_order(strings({ "power-saver", "balanced", "performance" }))) == "performance,balanced,power-saver");
+    assert (joined(Ilia.PowerPage.in_display_order(strings({ "power-saver", "balanced" }))) == "balanced,power-saver");
+    assert (joined(Ilia.PowerPage.in_display_order(strings({ "custom", "power-saver", "quiet", "performance", "balanced" })))
+            == "performance,balanced,power-saver,custom,quiet");
+    assert (joined(Ilia.PowerPage.in_display_order(strings({ "balanced", "balanced" }))) == "balanced");
+    assert (Ilia.PowerPage.in_display_order(strings({})).length == 0);
+}
+
 // The power page is a short fixed list: no filter entry, and typing does not narrow it
 void test_power_without_filter() {
     var power = new Ilia.PowerPage();
@@ -350,6 +377,7 @@ public static int main(string[] args) {
     Test.add_func("/quickpanels/bluez_error_message", test_bluez_error_message);
     Test.add_func("/quickpanels/remove_path", test_remove_path);
     Test.add_func("/quickpanels/profile_label", test_profile_label);
+    Test.add_func("/quickpanels/profile_order", test_profile_order);
     Test.add_func("/quickpanels/power_without_filter", test_power_without_filter);
     Test.add_func("/quickpanels/name_filter", test_name_filter);
     Test.add_func("/quickpanels/error_message", test_error_message);

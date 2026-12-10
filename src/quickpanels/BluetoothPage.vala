@@ -2,7 +2,9 @@ namespace Ilia {
     /**
      * Connects and disconnects Bluetooth devices through BlueZ on the system bus.
      *
-     * The devices listed are those that are paired or connected, or that have a name.
+     * The devices listed are those that are set up (paired or trusted) or connected, or
+     * that have a name. Each shows the state GNOME Settings shows for it: Connected,
+     * Disconnected or Not Set Up.
      * While the panel is open the powered adapters that were not looking for devices do;
      * they stop again before the launcher leaves.
      */
@@ -20,9 +22,10 @@ namespace Ilia {
         private const string POWERED_OFF = "Turn Bluetooth on";
         private const string POWERED_OFF_KEY = "status:" + POWERED_OFF;
 
+        // The states GNOME Settings shows for a device (gnome-bluetooth's BluetoothSettingsRow)
         public const string STATE_CONNECTED = "Connected";
-        public const string STATE_PAIRED = "Paired";
-        public const string STATE_NOT_PAIRED = "Not paired";
+        public const string STATE_DISCONNECTED = "Disconnected";
+        public const string STATE_NOT_SET_UP = "Not Set Up";
 
         public class Device {
             public string path;
@@ -30,16 +33,37 @@ namespace Ilia {
             public string alias;
             public string icon = "";
             public bool paired;
+            public bool trusted;
             public bool connected;
             public int battery = -1;
 
-            // 0: connected, 1: paired, 2: the rest
-            public int group() {
-                return connected ? 0 : (paired ? 1 : 2);
+            /**
+             * Set up: paired or trusted, as GNOME Settings counts it. A set-up device is
+             * connected again with Connect; any other is paired first.
+             */
+            public bool set_up() {
+                return paired || trusted;
             }
 
+            // Connected as GNOME Settings shows it: a device that is not set up is "Not Set Up" even while connected
+            public bool shown_connected() {
+                return set_up() && connected;
+            }
+
+            // 0: set up and connected, 1: set up, 2: the rest; GNOME Settings' order
+            public int group() {
+                return set_up() ? (connected ? 0 : 1) : 2;
+            }
+
+            /**
+             * The state as GNOME Settings shows it: "Connected" or "Disconnected" for a set-up
+             * device (Paired in BlueZ says it was paired once, not that it is connected now),
+             * "Not Set Up" for the others.
+             */
             public string state() {
-                return connected ? STATE_CONNECTED : (paired ? STATE_PAIRED : STATE_NOT_PAIRED);
+                if (!set_up())
+                    return STATE_NOT_SET_UP;
+                return connected ? STATE_CONNECTED : STATE_DISCONNECTED;
             }
         }
 
@@ -119,9 +143,10 @@ namespace Ilia {
                 var device = new Device();
                 device.path = path;
                 device.paired = bool_value(props, "Paired");
+                device.trusted = bool_value(props, "Trusted");
                 device.connected = bool_value(props, "Connected");
                 bool named = props.lookup_value("Name", null) != null;
-                if (!device.paired && !device.connected && !named)
+                if (!device.set_up() && !device.connected && !named)
                     continue;
                 device.address = string_value(props, "Address") ?? path;
                 device.alias = string_value(props, "Alias") ?? string_value(props, "Name") ?? device.address;
@@ -161,7 +186,7 @@ namespace Ilia {
                 if (device.battery >= 0)
                     details += "Battery %d%%".printf(device.battery);
                 rows.add(new PanelRow(device.address, device.alias, device_icon(device.icon), details,
-                                      device.battery >= 0 ? battery_icon(device.battery) : "", device.connected));
+                                      device.battery >= 0 ? battery_icon(device.battery) : "", device.shown_connected()));
             }
             return rows;
         }
@@ -219,13 +244,13 @@ namespace Ilia {
             if (device == null)
                 return;
 
-            string message = device.connected ? "Disconnecting…" : (device.paired ? "Connecting…" : "Pairing…");
+            string message = device.connected ? "Disconnecting…" : (device.set_up() ? "Connecting…" : "Pairing…");
             if (!begin_action(key, message))
                 return;
             try {
                 if (device.connected) {
                     yield call(BLUEZ, device.path, DEVICE_IFACE, "Disconnect", null, null, CONNECT_TIMEOUT_MS);
-                } else if (device.paired) {
+                } else if (device.set_up()) {
                     yield call(BLUEZ, device.path, DEVICE_IFACE, "Connect", null, null, CONNECT_TIMEOUT_MS);
                 } else {
                     // Each step waits for the previous one; the first error ends the sequence
@@ -369,8 +394,9 @@ namespace Ilia {
         }
 
         /**
-         * Connected devices first, then paired ones, then the rest; within each group by
-         * name ignoring case (case-folded, code point order), then by address.
+         * As GNOME Settings orders them: set-up devices first, the connected ones ahead,
+         * then the rest; within each group by name ignoring case (case-folded, code point
+         * order), then by address.
          */
         public static int compare_devices(Device a, Device b) {
             if (a.group() != b.group())

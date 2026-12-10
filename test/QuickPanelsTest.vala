@@ -110,16 +110,17 @@ void test_ssid_name() {
     assert (Ilia.WifiPage.ssid_name(bytes_of({})) == "");
 }
 
-Ilia.BluetoothPage.Device device(string alias, string address, bool paired, bool connected) {
+Ilia.BluetoothPage.Device device(string alias, string address, bool paired, bool connected, bool trusted = false) {
     var result = new Ilia.BluetoothPage.Device();
     result.alias = alias;
     result.address = address;
     result.paired = paired;
     result.connected = connected;
+    result.trusted = trusted;
     return result;
 }
 
-// Connected, then paired, then the rest; by case-folded name, then address
+// Set up and connected, then set up, then the rest, as GNOME Settings; by case-folded name, then address
 void test_device_order() {
     var devices = new GenericArray<Ilia.BluetoothPage.Device>();
     devices.add(device("Phone", "AA:04", false, false));
@@ -127,12 +128,30 @@ void test_device_order() {
     devices.add(device("Straße", "AA:01", true, false));
     devices.add(device("zebra", "AA:05", true, true));
     devices.add(device("strasse", "AA:03", false, true));
+    devices.add(device("mouse", "AA:07", false, true, true));
     devices.sort(Ilia.BluetoothPage.compare_devices);
     string[] order = {};
     foreach (var item in devices.data)
         order += item.alias;
-    assert (string.joinv(",", order) == "strasse,zebra,Straße,STRASSE,Phone");
-    assert (device("x", "AA:06", false, false).state() == "Not paired");
+    assert (string.joinv(",", order) == "mouse,zebra,Straße,STRASSE,Phone,strasse");
+}
+
+/*
+ * The states GNOME Settings shows: a device paired in the past and not connected now is
+ * "Disconnected", not "Paired"; trusted counts as set up; a device that is not set up is
+ * "Not Set Up", and has no check mark, even while connected
+ */
+void test_device_state() {
+    var paired_before = device("Headphones", "AA:01", true, false);
+    assert (paired_before.state() == "Disconnected");
+    assert (!paired_before.shown_connected());
+    var connected = device("Headphones", "AA:01", true, true);
+    assert (connected.state() == "Connected" && connected.shown_connected());
+    assert (device("Mouse", "AA:02", false, false, true).state() == "Disconnected");
+    assert (device("Mouse", "AA:02", false, true, true).state() == "Connected");
+    assert (device("x", "AA:06", false, false).state() == "Not Set Up");
+    var unknown_connected = device("x", "AA:06", false, true);
+    assert (unknown_connected.state() == "Not Set Up" && !unknown_connected.shown_connected());
 }
 
 // The kind and icon of a device come from BlueZ's icon name; unknown ones are a Bluetooth device
@@ -291,6 +310,7 @@ public static int main(string[] args) {
     Test.add_func("/quickpanels/password_reprompt", test_password_reprompt);
     Test.add_func("/quickpanels/ssid_name", test_ssid_name);
     Test.add_func("/quickpanels/device_order", test_device_order);
+    Test.add_func("/quickpanels/device_state", test_device_state);
     Test.add_func("/quickpanels/device_kind", test_device_kind);
     Test.add_func("/quickpanels/battery_icon", test_battery_icon);
     Test.add_func("/quickpanels/bluez_error_message", test_bluez_error_message);

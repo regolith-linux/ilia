@@ -135,6 +135,34 @@ void test_focus_step() {
     assert (Ilia.WifiPage.focus_step(0, 0, 1) == 0);
 }
 
+/*
+ * As NetworkManager's secret agent ilia asks only for the password of a WPA or WPA3
+ * personal network, and only when NetworkManager lets it ask the user; anything else goes
+ * to the next agent
+ */
+void test_asks_for_secrets() {
+    uint interactive = Ilia.WifiPage.SECRETS_ALLOW_INTERACTION;
+    assert (Ilia.WifiPage.asks_for_secrets("802-11-wireless-security", "wpa-psk", interactive));
+    assert (Ilia.WifiPage.asks_for_secrets("802-11-wireless-security", "sae", interactive | Ilia.WifiPage.SECRETS_REQUEST_NEW));
+    assert (!Ilia.WifiPage.asks_for_secrets("802-11-wireless-security", "wpa-psk", 0));
+    assert (!Ilia.WifiPage.asks_for_secrets("802-11-wireless-security", "wpa-eap", interactive));
+    assert (!Ilia.WifiPage.asks_for_secrets("802-11-wireless-security", "none", interactive));
+    assert (!Ilia.WifiPage.asks_for_secrets("802-1x", "wpa-psk", interactive));
+    assert (!Ilia.WifiPage.asks_for_secrets("vpn", "", interactive));
+}
+
+/*
+ * A first request shows no error; a request for a new password says the saved one was
+ * refused, or that the one just typed in ilia was wrong
+ */
+void test_secret_prompt_error() {
+    uint interactive = Ilia.WifiPage.SECRETS_ALLOW_INTERACTION;
+    uint renew = interactive | Ilia.WifiPage.SECRETS_REQUEST_NEW;
+    assert (Ilia.WifiPage.secret_prompt_error(interactive, false) == null);
+    assert (Ilia.WifiPage.secret_prompt_error(renew, false) == "The saved password was not accepted");
+    assert (Ilia.WifiPage.secret_prompt_error(renew, true) == "Wrong password. Try again.");
+}
+
 // Invalid UTF-8 in an SSID shows as U+FFFD
 void test_ssid_name() {
     assert (Ilia.WifiPage.ssid_name(bytes_of("Café".data)) == "Café");
@@ -369,6 +397,8 @@ public static int main(string[] args) {
     Test.add_func("/quickpanels/password_reprompt", test_password_reprompt);
     Test.add_func("/quickpanels/password_keys", test_password_keys);
     Test.add_func("/quickpanels/focus_step", test_focus_step);
+    Test.add_func("/quickpanels/asks_for_secrets", test_asks_for_secrets);
+    Test.add_func("/quickpanels/secret_prompt_error", test_secret_prompt_error);
     Test.add_func("/quickpanels/ssid_name", test_ssid_name);
     Test.add_func("/quickpanels/device_order", test_device_order);
     Test.add_func("/quickpanels/device_state", test_device_state);

@@ -47,7 +47,8 @@ namespace Ilia {
 
         private const string NOT_AVAILABLE = "Wi-Fi is not available";
         private const string NO_ADAPTER = "No Wi-Fi adapter";
-        private const string RADIO_OFF = "Wi-Fi is off";
+        // With the radio off the only row is the action that turns it on, which says why it is there
+        private const string RADIO_OFF = "Turn Wi-Fi on";
         private const string RADIO_OFF_KEY = "status:" + RADIO_OFF;
 
         private class AccessPoint {
@@ -117,12 +118,9 @@ namespace Ilia {
         }
 
         public override string get_help() {
-            return "This page lists the wireless networks around, with their signal strength, security and state. Enter joins the highlighted network, asking for its password in a separate field when it needs one, or leaves it when it is connected. The row shows the progress and the result.";
+            return "This page lists the wireless networks around, connected ones first, then by signal strength, with their security and state. Enter on a network leaves it when it is connected, and joins it otherwise. A secured network that has no saved password, or whose saved password is refused, asks for it on a password page of its own; Escape goes back from there to the list. The row shows the progress and the result, and ilia stays open: only Escape on the list, Super or moving the focus away closes it. When Wi-Fi is off the only row is \"Turn Wi-Fi on\".";
         }
 
-        protected override string get_hint() {
-            return "Enter connects to the highlighted network, or disconnects it";
-        }
 
         protected override string get_filter_placeholder() {
             return "Filter networks";
@@ -177,7 +175,7 @@ namespace Ilia {
                 }
                 if (!enabled) {
                     networks.remove_all();
-                    rows.add(new PanelRow.status_row(RADIO_OFF, "network-wireless-disabled-symbolic", "Enter turns Wi-Fi on"));
+                    rows.add(new PanelRow.status_row(RADIO_OFF, "network-wireless-disabled-symbolic", "Wi-Fi is off"));
                     return rows;
                 }
 

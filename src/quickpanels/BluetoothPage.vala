@@ -16,7 +16,8 @@ namespace Ilia {
         private const int PAIR_TIMEOUT_MS = 60000;
 
         private const string NO_ADAPTER = "No Bluetooth adapter";
-        private const string POWERED_OFF = "Bluetooth is off";
+        // With every adapter off the only row is the action that turns them on, which says why it is there
+        private const string POWERED_OFF = "Turn Bluetooth on";
         private const string POWERED_OFF_KEY = "status:" + POWERED_OFF;
 
         public const string STATE_CONNECTED = "Connected";
@@ -58,12 +59,9 @@ namespace Ilia {
         }
 
         public override string get_help() {
-            return "This page lists Bluetooth devices, with their kind, state and battery level. Enter connects the highlighted device, pairing with it first when needed, or disconnects it when it is connected. The row shows the progress and the result.";
+            return "This page lists Bluetooth devices, with their kind, state and battery level. Enter disconnects the highlighted device when it is connected, connects it when it is set up (paired), and pairs and connects it otherwise. The row shows the progress and the result, and ilia stays open. When Bluetooth is off the only row is \"Turn Bluetooth on\".";
         }
 
-        protected override string get_hint() {
-            return "Enter connects or disconnects the highlighted device";
-        }
 
         protected override string get_filter_placeholder() {
             return "Filter devices";
@@ -152,7 +150,7 @@ namespace Ilia {
                 return rows;
             }
             if (!any_powered) {
-                rows.add(new PanelRow.status_row(POWERED_OFF, "bluetooth-disabled-symbolic", "Enter turns Bluetooth on"));
+                rows.add(new PanelRow.status_row(POWERED_OFF, "bluetooth-disabled-symbolic", "Bluetooth is off"));
                 return rows;
             }
 

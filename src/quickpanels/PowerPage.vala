@@ -35,9 +35,6 @@ namespace Ilia {
             return "This page lists the power profiles, the active one marked. Enter makes the highlighted profile the active one; the mark moves once the change is made.";
         }
 
-        protected override string get_hint() {
-            return "Enter switches to the highlighted power profile";
-        }
 
         public override bool has_filter() {
             return false;

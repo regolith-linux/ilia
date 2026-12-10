@@ -29,10 +29,10 @@ namespace Ilia {
             this.status = status;
         }
 
-        public PanelRow.status_row (string name, string icon_name, string hint = "") {
+        public PanelRow.status_row (string name, string icon_name, string detail = "") {
             string[] details = {};
-            if (hint != "")
-                details += hint;
+            if (detail != "")
+                details += detail;
             this("status:" + name, name, icon_name, details, "", false, true);
         }
     }
@@ -170,7 +170,8 @@ namespace Ilia {
      * The common part of the Wi-Fi, Bluetooth and power panels: a list of rows, each with an
      * icon, a name and labelled values, that the filter text narrows by name, filled from a
      * service on the system bus and read again whenever that service announces a change.
-     * A line above the list says what Enter does.
+     * What Enter does is told on the help page, as for the other pages: the list itself only
+     * shows the rows.
      *
      * Enter runs the page's action on the highlighted row, and the row shows how it goes:
      * a busy mark and what is being done ("Connecting…"), then either what the service now
@@ -244,11 +245,6 @@ namespace Ilia {
         protected abstract async void activate(string key);
 
         /**
-         * What Enter does on this page, in one line above the list.
-         */
-        protected abstract string get_hint();
-
-        /**
          * The text the filter entry shows while it is empty.
          */
         protected virtual string get_filter_placeholder() {
@@ -302,16 +298,6 @@ namespace Ilia {
             scrolled.add(item_view);
             scrolled.expand = true;
 
-            var hint = new Gtk.Label(get_hint());
-            hint.get_style_context().add_class("dim-label");
-            hint.get_style_context().add_class("quick_panel_hint");
-            hint.halign = Gtk.Align.START;
-            hint.xalign = 0;
-            hint.ellipsize = Pango.EllipsizeMode.END;
-            hint.margin_start = 6;
-            hint.margin_top = 4;
-            hint.margin_bottom = 4;
-
             stack = new Gtk.Stack();
             stack.transition_type = Gtk.StackTransitionType.NONE;
             // The list is the view shown first: a stack shows the first child that is visible
@@ -321,7 +307,6 @@ namespace Ilia {
             stack.visible_child_name = "list";
 
             root_widget = new Gtk.Box(Gtk.Orientation.VERTICAL, 0);
-            root_widget.pack_start(hint, false, false, 0);
             root_widget.pack_start(stack, true, true, 0);
             // After Escape, or when the window is closed
             root_widget.destroy.connect(leave);
@@ -596,9 +581,9 @@ namespace Ilia {
         }
 
         // Show a single status row
-        protected void set_status(string name, string icon_name, string hint = "") {
+        protected void set_status(string name, string icon_name, string detail = "") {
             var rows = new GenericArray<PanelRow>();
-            rows.add(new PanelRow.status_row(name, icon_name, hint));
+            rows.add(new PanelRow.status_row(name, icon_name, detail));
             set_rows(rows);
         }
 

@@ -23,10 +23,10 @@ namespace Ilia {
         private GLib.Icon action_icon = desktop_action_icon();
         // Set while sync_expanded_rows() opens and closes rows
         private bool syncing_rows = false;
-        // The favourite marker of the row of a pinned app; empty for other rows
+        // The font weight of the row's name: FAVORITE_WEIGHT for a pinned app, normal for other rows
         private const int ITEM_VIEW_COLUMN_FAVORITE = 7;
-        // The text of the favourite column in the row of a favourite
-        private const string FAVORITE_MARKER = "★";
+        // A slightly heavier name marks a favourite
+        private const int FAVORITE_WEIGHT = (int) Pango.Weight.SEMIBOLD;
 
         // Number of past launches to store (to determine sort rank)
         private const uint HISTORY_MAX_LEN = 32;
@@ -230,7 +230,7 @@ namespace Ilia {
             settings.changed["favorite-apps"].connect(on_favorites_changed);
 
             model = new Gtk.TreeStore(ITEM_VIEW_COLUMNS, typeof (Gdk.Pixbuf), typeof (string), typeof (AppMatch), typeof (DesktopAppInfo),
-                                      typeof (string), typeof (string), typeof (DesktopAction), typeof (string));
+                                      typeof (string), typeof (string), typeof (DesktopAction), typeof (int));
 
             filter = new Gtk.TreeModelFilter(model, null);
             filter.set_visible_func(filter_func);
@@ -410,7 +410,7 @@ namespace Ilia {
             for (bool next = model.get_iter_first(out row_iter); next; next = model.iter_next(ref row_iter)) {
                 AppMatch match;
                 model.@get(row_iter, ITEM_VIEW_COLUMN_MATCH, out match);
-                model.set(row_iter, ITEM_VIEW_COLUMN_FAVORITE, favorite_marker(match.id));
+                model.set(row_iter, ITEM_VIEW_COLUMN_FAVORITE, favorite_weight(match.id));
             }
             model.set_sort_column_id(ITEM_VIEW_COLUMN_NAME, SortType.ASCENDING);
 
@@ -418,9 +418,9 @@ namespace Ilia {
                 select_match(selected);
         }
 
-        // The text of the favourite column for an app
-        private string favorite_marker(string id) {
-            return favorite_ranks.contains(id) ? FAVORITE_MARKER : "";
+        // The font weight of the name of an app
+        private int favorite_weight(string id) {
+            return favorite_ranks.contains(id) ? FAVORITE_WEIGHT : (int) Pango.Weight.NORMAL;
         }
 
         // Highlight the row of an app or action, if it is shown
@@ -764,13 +764,13 @@ namespace Ilia {
             if (icon_size > 0)
                 item_view.insert_column_with_data_func(-1, "Icon", new CellRendererPixbuf(), render_icon);
 
-            int columns = item_view.insert_column_with_attributes(-1, "Name", new CellRendererText(), "markup", ITEM_VIEW_COLUMN_MARKUP);
+            int columns = item_view.insert_column_with_attributes(-1, "Name", new CellRendererText(), "markup", ITEM_VIEW_COLUMN_MARKUP,
+                                                                  "weight", ITEM_VIEW_COLUMN_FAVORITE);
             var name_column = item_view.get_column(columns - 1);
             name_column.expand = true;
             // Its cell is the one assistive technology reports as expandable and expanded
             item_view.set_expander_column(name_column);
             item_view.set_tooltip_column(ITEM_VIEW_COLUMN_TOOLTIP);
-            item_view.insert_column_with_attributes(-1, "Favorite", new CellRendererText(), "text", ITEM_VIEW_COLUMN_FAVORITE);
 
             var cue_renderer = new CellRendererText();
             // As wide whatever row is measured first
@@ -1215,7 +1215,7 @@ namespace Ilia {
                 ITEM_VIEW_COLUMN_MATCH, match,
                 ITEM_VIEW_COLUMN_APPINFO, app_info,
                 ITEM_VIEW_COLUMN_ACTION, action,
-                ITEM_VIEW_COLUMN_FAVORITE, action == null ? favorite_marker(match.id) : ""
+                ITEM_VIEW_COLUMN_FAVORITE, action == null ? favorite_weight(match.id) : (int) Pango.Weight.NORMAL
             );
             return row;
         }

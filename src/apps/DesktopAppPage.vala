@@ -24,19 +24,10 @@ namespace Ilia {
         // Set while sync_expanded_rows() opens and closes rows
         private bool syncing_rows = false;
 
-        // Number of past launches to store (to determine sort rank)
-        private const uint HISTORY_MAX_LEN = 32;
         // Max number of files to read in sequence before yeilding
         private const int FS_FILE_READ_COUNT = 128;
         // Roots of app dirs env var.  See https://github.com/flatpak/flatpak/issues/1286#issuecomment-354554684
         private const string XDG_DATA_DIRS = "XDG_DATA_DIRS";
-        // The message bus itself, which starts apps from their service files
-        private const string DBUS_NAME = "org.freedesktop.DBus";
-        private const string DBUS_PATH = "/org/freedesktop/DBus";
-        // Time an app has to answer an activation request before the page closes
-        private const int ACTIVATE_TIMEOUT_MS = 3000;
-        // Longest a launch waits for the GPU information, from the key press or click
-        private const int GPU_INFO_TIMEOUT_MS = 2000;
 
         // The widget to display list of available options
         private Gtk.TreeView item_view;
@@ -56,16 +47,12 @@ namespace Ilia {
 
         private GLib.Settings settings;
 
-        private SessionContoller session_controller;
-
-        private string[] launch_history;
+        // Starts the chosen app and closes ilia
+        private AppLauncher launcher;
 
         private HashTable<string, int> launch_counts;
 
         private int icon_size;
-
-        // Set once an app is launched; the page closes afterwards
-        private bool launching = false;
 
         // Rows that fail the word rule are shown when the words are subsequences of the name
         private bool fuzzy_matching;
@@ -107,9 +94,6 @@ namespace Ilia {
         private bool activate_when_loaded = false;
         // ... and Shift was held with it
         private bool activate_shifted_when_loaded = false;
-
-        // The GPUs and the environment that starts a program on the other one
-        private SwitcherooGpus gpus = new SwitcherooGpus();
 
         public static void prefetch_apps() {
             if (prefetch_started) return;
@@ -195,14 +179,12 @@ namespace Ilia {
         public async void initialize(GLib.Settings settings, HashTable<string, string ?> arg_map, Gtk.Entry entry, SessionContoller sessionController, string wm_name, bool is_wayland) throws GLib.Error {
             app_timer = new GLib.Timer();
             app_timer.start();
-            // Ask about the GPUs now, so the answer is there when a launch needs it
-            gpus.start.begin();
+            // The launcher asks about the GPUs now, so the answer is there when a launch needs it
+            launcher = new AppLauncher(settings, sessionController);
             this.settings = settings;
             this.entry = entry;
-            this.session_controller = sessionController;
 
-            launch_history = settings.get_strv("app-launch-counts");
-            launch_counts = load_launch_counts(launch_history);
+            launch_counts = load_launch_counts(settings.get_strv("app-launch-counts"));
             icon_size = settings.get_int("icon-size");
             fuzzy_matching = settings.get_boolean("fuzzy-matching");
             hidden_apps = settings.get_strv("hidden-apps");
@@ -609,53 +591,27 @@ namespace Ilia {
             item_view.row_activated.connect(on_row_activated);
 
             // A click launches the row it was pressed and released on, and Shift+click launches it
-            // on the other GPU. The tree view does not activate rows for clicks with Shift held,
-            // which it takes to extend the selection, and its own single-click activation needs
-            // the row to be highlighted under the pointer, which it may not be under an X11
-            // pointer grab; so clicks are followed here as well.
+            // on the other GPU. A press on the cue of an app with actions shows or hides them
+            // instead, and launches nothing: it is followed first, so the row clicks don't see it.
             item_view.button_press_event.connect(on_button_pressed);
-            item_view.button_release_event.connect(on_button_released);
+            row_clicks = new AppRowClicks(item_view);
+            row_clicks.clicked.connect(on_row_clicked);
             item_view.cursor_changed.connect(on_cursor_changed);
         }
 
-        // The row the primary button was pressed on, and whether Shift was held
-        private Gtk.TreePath ? clicked_path = null;
-        private bool clicked_shifted = false;
-
-        private Gtk.TreePath ? row_at(Gdk.EventButton event) {
-            if (event.window != item_view.get_bin_window())
-                return null;
-            Gtk.TreePath ? row_path = null;
-            if (!item_view.get_path_at_pos((int) event.x, (int) event.y, out row_path, null, null, null))
-                return null;
-            return row_path;
-        }
+        // Follows the clicks on the rows
+        private AppRowClicks row_clicks;
 
         private bool on_button_pressed(Gdk.EventButton event) {
-            if (event.button != Gdk.BUTTON_PRIMARY)
+            if (event.button != Gdk.BUTTON_PRIMARY || !on_cue_pressed(event))
                 return false;
-            if (on_cue_pressed(event)) {
-                clicked_path = null;
-                return true;
-            }
-            if (event.type != Gdk.EventType.BUTTON_PRESS)
-                return false;
-
-            clicked_path = row_at(event);
-            clicked_shifted = only_shift(event.state);
-            // Shift+click does not change the selection
-            return clicked_shifted;
+            row_clicks.forget();
+            return true;
         }
 
-        private bool on_button_released(Gdk.EventButton event) {
-            if (event.button != Gdk.BUTTON_PRIMARY || clicked_path == null)
-                return false;
-
-            var pressed_path = (owned) clicked_path;
-            var released_path = row_at(event);
-            if (released_path != null && released_path.compare(pressed_path) == 0 && filter.get_iter(out iter, released_path))
-                execute_app(iter, clicked_shifted);
-            return false;
+        private void on_row_clicked(Gtk.TreePath row_path, bool shifted) {
+            if (filter.get_iter(out iter, row_path))
+                execute_app(iter, shifted);
         }
 
         /**
@@ -1099,198 +1055,18 @@ namespace Ilia {
         }
 
         /*
-         * Launch a desktop app, or one of its actions, at most once: a double click activates the row twice
-         *
-         * An app that prefers the other GPU is started with the variables that select it.
-         * A shifted launch (Shift+Enter, Shift+click) does the opposite on a machine with two
-         * GPUs, and is a plain launch when that is not known to be the case.
+         * Launch a desktop app, or one of its actions, at most once: a double click activates the row twice.
+         * Shifted (Shift+Enter, Shift+click), an app starts on the other GPU; see AppLauncher.launch()
          */
         public void execute_app(Gtk.TreeIter selection, bool shifted = false) {
-            if (launching)
-                return;
-            launching = true;
-            int64 pressed_at = get_monotonic_time();
-
             DesktopAppInfo app_info;
             DesktopAction ? action;
             filter.@get(selection, ITEM_VIEW_COLUMN_APPINFO, out app_info, ITEM_VIEW_COLUMN_ACTION, out action);
 
-            if (action != null) {
-                execute_action(app_info, action);
-                return;
-            }
-
-            bool prefers = prefers_non_default_gpu(app_info);
-            // The variables never apply to an app that is only started over the bus
-            bool can_take_variables = get_dbus_activation_name(app_info) == null || has_desktop_exec(app_info);
-            if ((!prefers && !shifted) || !can_take_variables) {
-                start_app(app_info, null, ACTIVATE_TIMEOUT_MS);
-                return;
-            }
-            launch_with_gpu_choice.begin(app_info, prefers, shifted, pressed_at);
-        }
-
-        private async void launch_with_gpu_choice(DesktopAppInfo app_info, bool prefers, bool shifted, int64 pressed_at) {
-            bool known = yield gpus.wait(pressed_at + GPU_INFO_TIMEOUT_MS * 1000);
-            // The time waited counts towards the time the page stays open after the key press or click
-            int waited_ms = (int) ((get_monotonic_time() - pressed_at) / 1000);
-
-            bool other_gpu = prefers;
-            if (shifted && known && gpus.has_dual_gpu() == true)
-                other_gpu = !prefers;
-
-            string[] ? environment = null;
-            if (other_gpu && known && gpus.other_gpu_env().length > 0)
-                environment = gpus.other_gpu_env();
-            start_app(app_info, environment, int.max(ACTIVATE_TIMEOUT_MS - waited_ms, 1));
-        }
-
-        /*
-         * Start an app, with the variables in environment (names and values in turn) added to
-         * its environment when that is not null. An app started over the bus is activated,
-         * unless it gets variables and has an Exec key, which is then used instead; a running
-         * app has activate_timeout_ms to answer.
-         */
-        private void start_app(DesktopAppInfo app_info, string[] ? environment, int activate_timeout_ms) {
-            string ? bus_name = get_dbus_activation_name(app_info);
-            if (bus_name != null && (environment == null || !has_desktop_exec(app_info))) {
-                activate_app.begin(app_info, bus_name, activate_timeout_ms);
-                return;
-            }
-
-            try {
-                bool launched = true;
-                string[] ? terminal = needs_terminal(app_info) ? get_terminal_argv() : null;
-                if (needs_terminal(app_info) && terminal == null) {
-                    // GLib picks a terminal it knows, and runs the entry outside a scope
-                    AppLaunchContext ? context = null;
-                    if (environment != null) {
-                        context = new AppLaunchContext();
-                        for (int i = 0; i + 1 < environment.length; i += 2)
-                            if (is_environment_name(environment[i]))
-                                context.setenv(environment[i], environment[i + 1]);
-                    }
-                    launched = app_info.launch(null, context);
-                } else {
-                    string[] ? envp = null;
-                    if (environment != null)
-                        envp = environ_with_variables(Environ.get(), environment);
-                    Pid pid;
-                    Process.spawn_async(get_desktop_working_directory(app_info),
-                                        get_desktop_launch_argv(app_info, app_info.get_commandline() ?? "", terminal),
-                                        envp, SpawnFlags.SEARCH_PATH, null, out pid);
-                }
-
-                if (launched)
-                    add_to_launch_history(launch_history_key(app_info.get_id(), null));
-                else
-                    stderr.printf("Failed to launch %s\n", app_info.get_name());
-            } catch (GLib.Error e) {
-                stderr.printf("Failed to launch %s: %s\n", app_info.get_name(), e.message);
-            }
-            session_controller.quit();
-        }
-
-        /*
-         * Start a DBusActivatable app over the session bus, with Activate on its
-         * org.freedesktop.Application interface, as the Desktop Entry Specification describes
-         */
-        private async void activate_app(DesktopAppInfo app_info, string bus_name, int timeout_ms) {
-            try {
-                var bus = yield Bus.get(BusType.SESSION);
-
-                // Have the bus start the app first if it is not running: a message that waits
-                // for its destination to start is dropped once the sender has disconnected.
-                var has_owner = yield bus.call(DBUS_NAME, DBUS_PATH, DBUS_NAME, "NameHasOwner",
-                                               new Variant("(s)", bus_name), new VariantType("(b)"),
-                                               DBusCallFlags.NONE, -1);
-
-                if (!has_owner.get_child_value(0).get_boolean())
-                    yield bus.call(DBUS_NAME, DBUS_PATH, DBUS_NAME, "StartServiceByName",
-                                   new Variant("(su)", bus_name, (uint32) 0), new VariantType("(u)"),
-                                   DBusCallFlags.NONE, -1);
-
-                var platform_data = new VariantBuilder(new VariantType("a{sv}"));
-                yield bus.call(bus_name, get_dbus_activation_path(bus_name), "org.freedesktop.Application",
-                               "Activate", new Variant("(a{sv})", platform_data),
-                               null, DBusCallFlags.NO_AUTO_START, timeout_ms);
-
-                add_to_launch_history(launch_history_key(app_info.get_id(), null));
-            } catch (GLib.Error e) {
-                stderr.printf("Failed to activate %s: %s\n", app_info.get_name(), e.message);
-            }
-            session_controller.quit();
-        }
-
-        /*
-         * Start an action of a desktop app
-         *
-         * The action's command runs in its own scope, as the app does. A DBusActivatable app is
-         * asked over the session bus instead, and its command is not used.
-         */
-        private void execute_action(DesktopAppInfo app_info, DesktopAction action) {
-            string ? bus_name = get_dbus_activation_name(app_info);
-            if (bus_name != null) {
-                activate_action.begin(app_info, action, bus_name);
-                return;
-            }
-
-            string[] ? terminal = needs_terminal(app_info) ? get_terminal_argv() : null;
-            if (needs_terminal(app_info) && terminal == null) {
-                // GLib picks a terminal it knows, and runs the action outside a scope, as for the app
-                app_info.launch_action(action.id, new AppLaunchContext());
-                add_to_launch_history(launch_history_key(app_info.get_id(), action.id));
-                session_controller.quit();
-                return;
-            }
-
-            try {
-                Process.spawn_async(get_desktop_working_directory(app_info),
-                                    get_desktop_launch_argv(app_info, action.exec, terminal),
-                                    null, SpawnFlags.SEARCH_PATH, null, null);
-                add_to_launch_history(launch_history_key(app_info.get_id(), action.id));
-            } catch (GLib.Error e) {
-                stderr.printf("Failed to launch %s: %s\n", action.name, e.message);
-            }
-            session_controller.quit();
-        }
-
-        /*
-         * Start an action of a DBusActivatable app with ActivateAction on its
-         * org.freedesktop.Application interface, as the Desktop Entry Specification describes
-         */
-        private async void activate_action(DesktopAppInfo app_info, DesktopAction action, string bus_name) {
-            try {
-                var bus = yield Bus.get(BusType.SESSION);
-
-                // Have the bus start the app first if it is not running: a message that waits
-                // for its destination to start is dropped once the sender has disconnected.
-                var has_owner = yield bus.call(DBUS_NAME, DBUS_PATH, DBUS_NAME, "NameHasOwner",
-                                               new Variant("(s)", bus_name), new VariantType("(b)"),
-                                               DBusCallFlags.NONE, -1);
-
-                if (!has_owner.get_child_value(0).get_boolean())
-                    yield bus.call(DBUS_NAME, DBUS_PATH, DBUS_NAME, "StartServiceByName",
-                                   new Variant("(su)", bus_name, (uint32) 0), new VariantType("(u)"),
-                                   DBusCallFlags.NONE, -1);
-
-                var parameters = new VariantBuilder(new VariantType("av"));
-                var platform_data = new VariantBuilder(new VariantType("a{sv}"));
-                yield bus.call(bus_name, get_dbus_activation_path(bus_name), "org.freedesktop.Application",
-                               "ActivateAction", new Variant("(sava{sv})", action.id, parameters, platform_data),
-                               null, DBusCallFlags.NO_AUTO_START, ACTIVATE_TIMEOUT_MS);
-
-                add_to_launch_history(launch_history_key(app_info.get_id(), action.id));
-            } catch (GLib.Error e) {
-                stderr.printf("Failed to activate %s: %s\n", action.name, e.message);
-            }
-            session_controller.quit();
-        }
-
-        // Record a launch, for the sort order
-        private void add_to_launch_history(string key) {
-            launch_history = append_launch_history(launch_history, key, (int) HISTORY_MAX_LEN);
-            settings.set_strv("app-launch-counts", launch_history);
+            if (action != null)
+                launcher.launch_action(app_info, action);
+            else
+                launcher.launch(app_info, shifted);
         }
     }
 }

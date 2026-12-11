@@ -531,6 +531,31 @@ namespace Ilia {
     }
 
     /**
+     * A program and its arguments, started in its own systemd scope when systemd-run is available
+     *
+     * @param id Names the scope, see systemd_scope_unit_name()
+     * @param argv The program and its arguments; the program may start with '-'
+     */
+    public static string[] get_scope_argv(string id, string[] argv) {
+        if (GLib.Environment.find_program_in_path("systemd-run") == null)
+            return argv;
+
+        string[] scope_argv = { "systemd-run", "--user", "--scope", "--unit", systemd_scope_unit_name(id), "--" };
+        foreach (unowned string arg in argv)
+            scope_argv += arg;
+        return scope_argv;
+    }
+
+    // Launches recorded in the launch history (the app-launch-counts setting), which ranks the rows of the apps page
+    public const int LAUNCH_HISTORY_MAX_LEN = 32;
+
+    /* Record a launch under key in the launch history, which keeps the newest LAUNCH_HISTORY_MAX_LEN */
+    public static void record_launch(GLib.Settings settings, string key) {
+        string[] history = append_launch_history(settings.get_strv("app-launch-counts"), key, LAUNCH_HISTORY_MAX_LEN);
+        settings.set_strv("app-launch-counts", history);
+    }
+
+    /**
      * An additional action of a desktop entry, such as New Window: an identifier from its
      * Actions key and the [Desktop Action <identifier>] group that describes it
      */

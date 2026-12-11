@@ -4,6 +4,9 @@ namespace Xrm {
     [CCode (cname = "XrmInitialize")]
     public void initialize ();
 
+    [CCode (cname = "XResourceManagerString")]
+    public unowned string? resource_manager_string (X.Display display);
+
     [CCode (cname = "XrmValue", has_type_id = false, destroy_function = "")]
     public struct Value {
         public uint size;

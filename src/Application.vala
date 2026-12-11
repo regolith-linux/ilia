@@ -29,15 +29,37 @@ char * default_css = """
 
 namespace Ilia {
     class Application : Gtk.Application {
+        // On X11, how long ilia waits for the keyboard and the pointer, counted from its start
+        const int64 INPUT_WAIT_LIMIT = 10 * TimeSpan.SECOND;
+
         private GLib.HashTable<string, string ?> arg_map;
-        private Ilia.DialogWindow window;
+        private Ilia.DialogWindow ? window = null;
         private DBusConnection ? system_bus = null;
+        private bool is_wayland_session;
+        private string wm_name;
+        // When ilia started, on the monotonic clock
+        private int64 start_time;
+        // Stops the wait for the keyboard and the pointer on X11
+        private Cancellable input_wait = new Cancellable();
+        // The window has been shown; on X11, while ilia held the keyboard and the pointer
+        private bool window_shown = false;
+
+        /**
+         * 0 if the window was shown, else 1. The first-login script relies on it to know
+         * whether the user has seen the window.
+         */
+        public int exit_status {
+            get {
+                return window_shown ? 0 : 1;
+            }
+        }
 
         public Application () {
             Object(
                 application_id: "org.regolith.launcher",
                 flags: ApplicationFlags.REPLACE | ApplicationFlags.ALLOW_REPLACEMENT
             );
+            start_time = GLib.get_monotonic_time();
         }
 
         protected override bool local_command_line(ref unowned string[] args, out int exit_status) {
@@ -61,19 +83,70 @@ namespace Ilia {
 
             // Use the backend GDK connected with: XDG_SESSION_TYPE is not set in every Wayland session
             // (sway started from a TTY), and GDK_BACKEND or a missing compositor can mean X11
-            var is_wayland_session = Gdk.Display.get_default().get_type().name() == "GdkWaylandDisplay";
+            is_wayland_session = Gdk.Display.get_default().get_type().name() == "GdkWaylandDisplay";
 
             // Set window manager: i3 also without I3SOCK when the socket the X root window names takes a connection
             string sway_sock = Environment.get_variable("SWAYSOCK");
             string i3_sock = Environment.get_variable("I3SOCK");
 
-            string wm_name = "Unknown";
+            wm_name = "Unknown";
             if (sway_sock != null)
                 wm_name = "sway";
             else if (i3_sock != null || IPCClient.i3_reachable())
                 wm_name = "i3";
 
-            var window = new Ilia.DialogWindow(this.arg_map, is_wayland_session, wm_name);
+            initialize_style(arg_map);
+            close_on_sleep_or_lock();
+
+            if (is_wayland_session)
+                show_window();
+            else
+                show_window_with_input.begin();
+        }
+
+        // A newer ilia has taken over: if this one still waits for the keyboard and the pointer,
+        // it ends without showing its window
+        protected override bool name_lost() {
+            input_wait.cancel();
+            return base.name_lost();
+        }
+
+        // On X11, takes the keyboard and the pointer, then shows the window. While another
+        // program holds either of them, ilia waits with nothing on screen, up to INPUT_WAIT_LIMIT
+        // after its start, and keeps answering the session.
+        private async void show_window_with_input() {
+            var input = new InputGrab(Gdk.Display.get_default());
+
+            // Keep running while there is no window yet
+            hold();
+            if (yield input.take(start_time + INPUT_WAIT_LIMIT, input_wait)) {
+                show_window();
+                // From now on, closing the window lets go of both devices
+                window.set_seat(input.seat);
+                // Closing it before the grab has moved onto it stops the wait
+                window.destroy.connect(() => input_wait.cancel());
+                if (yield input.move_to(window, input_wait)) {
+                    release();
+                    return;
+                }
+                if (!input_wait.is_cancelled()) {
+                    stderr.printf("The window manager did not map the window in time, giving up.\n");
+                    window_shown = false;
+                    window.quit();
+                }
+                input.release();
+            } else if (!input_wait.is_cancelled()) {
+                stderr.printf("Could not grab the keyboard and the pointer in %d seconds, giving up.\n",
+                              (int) (INPUT_WAIT_LIMIT / TimeSpan.SECOND));
+            }
+            quit();
+            release();
+        }
+
+        // Creates the window and shows it. On X11, call it only while holding the keyboard and
+        // the pointer.
+        private void show_window() {
+            window = new Ilia.DialogWindow(this.arg_map, is_wayland_session, wm_name);
             window.set_application(this);
 
             // Grab inputs from wayland backend before showing window
@@ -88,8 +161,6 @@ namespace Ilia {
                 GtkLayerShell.set_keyboard_mode(window, GtkLayerShell.KeyboardMode.EXCLUSIVE);
             }
 
-            initialize_style(window, arg_map);
-            close_on_sleep_or_lock(window);
             // Startup timing, shown with G_MESSAGES_DEBUG=all along with the pages' own timings
             var show_timer = new GLib.Timer();
             ulong first_draw = 0;
@@ -99,17 +170,7 @@ namespace Ilia {
                 return false;
             });
             window.show_all();
-
-            // Grab inputs from X11 backend after showing window
-            if (!is_wayland_session) {
-                Gdk.Window gdkwin = window.get_window();
-                var seat = grab_inputs(gdkwin);
-                if (seat == null) {
-                    stderr.printf("Failed to acquire access to input devices, aborting.");
-                    Process.exit(1);
-                }
-                window.set_seat(seat);
-            }
+            window_shown = true;
 
             // Handle mouse clicks by determining if a click is in or out of bounds
             // If we get a mouse click out of bounds of the window, exit.
@@ -131,9 +192,8 @@ namespace Ilia {
 
         // Close when the system is about to suspend or the screen gets locked. On X11 ilia
         // grabs the keyboard and pointer, and while it does the screen locker cannot lock.
-        private void close_on_sleep_or_lock(Ilia.DialogWindow window) {
-            this.window = window;
-
+        // If ilia still waits for them, it ends without showing its window.
+        private void close_on_sleep_or_lock() {
             var session_bus = get_dbus_connection();
             if (session_bus != null)
                 session_bus.signal_subscribe("org.gnome.ScreenSaver", "org.gnome.ScreenSaver", "ActiveChanged",
@@ -153,11 +213,17 @@ namespace Ilia {
 
         private void on_sleep_or_lock_signal(DBusConnection connection, string ? sender, string path,
                                              string interface_name, string signal_name, Variant parameters) {
-            if (is_sleep_or_lock_signal(interface_name, signal_name, parameters))
+            if (!is_sleep_or_lock_signal(interface_name, signal_name, parameters))
+                return;
+
+            input_wait.cancel();
+            if (window != null)
                 window.quit();
+            else
+                quit();
         }
 
-        private void initialize_style(Gtk.Window window, HashTable<string, string ?> arg_map) {
+        private void initialize_style(HashTable<string, string ?> arg_map) {
             try {
                 if (arg_map.contains("-t") && arg_map.get("-t") != null) {
                     var file = File.new_for_path(arg_map.get("-t"));
@@ -178,45 +244,6 @@ namespace Ilia {
                 }
             } catch (GLib.Error ex) {
                 error("Failed to initalize style: " + ex.message);
-            }
-        }
-
-        // Grabs the input devices for a given window
-        // Some systems exhibit behavior such that keyboard / mouse cannot be reliably grabbed.
-        // As a workaround, this function will continue to attempt to grab these resources over an
-        // increasing time window and eventually give up and exit if ultimately unable to aquire
-        // the keyboard and mouse resources.
-        Gdk.Seat ? grab_inputs(Gdk.Window gdkwin) {
-            var display = gdkwin.get_display();  // Gdk.Display.get_default();
-            if (display == null) {
-                stderr.printf("Failed to get Display\n");
-                return null;
-            }
-
-            var seat = display.get_default_seat();
-            if (seat == null) {
-                stdout.printf("Failed to get Seat from Display\n");
-                return null;
-            }
-
-            int attempt = 0;
-            Gdk.GrabStatus ? grabStatus = null;
-            int wait_time = 1000;
-
-            do {
-                grabStatus = seat.grab(gdkwin, Gdk.SeatCapabilities.KEYBOARD | Gdk.SeatCapabilities.POINTER, true, null, null, null);
-                if (grabStatus != Gdk.GrabStatus.SUCCESS) {
-                    attempt++;
-                    wait_time = wait_time * 2;
-                    GLib.Thread.usleep(wait_time);
-                }
-            } while (grabStatus != Gdk.GrabStatus.SUCCESS && attempt < 8);
-
-            if (grabStatus != Gdk.GrabStatus.SUCCESS) {
-                stderr.printf("Aborting, failed to grab input: %d\n", grabStatus);
-                return null;
-            } else {
-                return seat;
             }
         }
 

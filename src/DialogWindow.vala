@@ -133,6 +133,26 @@ namespace Ilia {
                 }
             }
 
+            // In the background copy the process goes on after the window: let go of what the
+            // window holds, so that it and its pages, which hold it in turn, are freed
+            destroy.connect(() => {
+                if (binding_watcher != null)
+                    binding_watcher.stop();
+                dialog_pages = {};
+                help_page = null;
+            });
+
+            // On Wayland GTK 3 keeps the window's GdkWindow, with its surface state, after the
+            // window is gone: give it back once GTK is done with it
+            if (is_wayland)
+                unrealize.connect(() => {
+                    Gdk.Window gdk_window = get_window();
+                    Idle.add(() => {
+                        release_kept_reference(gdk_window);
+                        return Source.REMOVE;
+                    });
+                });
+
             // Route keys based on function
             key_press_event.connect((key) => {
                 if (layout_switcher != null && !is_wayland) {
@@ -638,6 +658,31 @@ namespace Ilia {
         public void quit() {
             release_input();
             close();
+        }
+
+        // Go at once, without the delete event that close() sends from the main loop: a window
+        // the background copy replaces is gone before the next one shows
+        public void dismiss() {
+            release_input();
+            destroy();
+        }
+
+        /**
+         * Give back the reference GTK 3's Wayland backend takes on each window it creates and,
+         * having no DestroyNotify to wait for as on X11, never drops. The caller holds the
+         * window too: a destroyed window with one more reference is held by the backend alone.
+         * The backend's handler for monitor changes, which it leaves on the screen with the
+         * window as its data, goes first: it would run on the freed window.
+         *
+         * @return whether the reference was given back
+         */
+        internal static bool release_kept_reference(Gdk.Window window) {
+            if (!window.is_destroyed() || window.ref_count != 2)
+                return false;
+            SignalHandler.disconnect_matched(window.get_display().get_default_screen(), SignalMatchType.DATA,
+                                             0, 0, null, null, window);
+            window.unref();
+            return true;
         }
     }
 }

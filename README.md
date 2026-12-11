@@ -47,6 +47,16 @@ For the filter they count as `App: Action`, so the application's name matches th
 They start like the app itself: in their own systemd scope, or over D-Bus for apps with `DBusActivatable=true`.
 A filter written as `app:action`, such as `term:pref` or `:private`, lists only actions, each under its application: those of the applications that the text before the colon lists, whose names hold every word after it.
 
+The `+` at the right end of the tab row, shown on the Applications page, or Ctrl and the `+` key (Ctrl+= on a US layout, or the keypad's `+`), opens a form inside the window for adding an application.
+The program comes first, then its arguments, split into words with shell quoting rules (no expansion). The program must be an executable file, given as an absolute path, a `~/` path or a name found on `PATH`.
+The line under the field says which file runs, or why the program cannot be used: not found, not executable, a folder, a broken link.
+Tab completes program names and paths, the arrow keys pick one of the suggestions, and Browse… shows a file chooser in the window.
+The name is filled in from the program; the line under it gives the file the entry will be saved as, or warns that an application of that name is listed already.
+The icon is a theme icon name or an image file, previewed beside the field. Choose… searches icon names and what the installed applications are for, so "notes" finds the icon of an editor whose keywords say notes.
+A comment, keywords and whether the program runs in a terminal are optional.
+Add is available once the program is found and there is a name. It writes a new desktop entry to `$XDG_DATA_HOME/applications` (`~/.local/share/applications` by default), named after the application, with `-2`, `-3`, ... added when that desktop file id is taken.
+The new application is listed and highlighted at once. Escape steps back out of the suggestions, the file chooser or the icon picker, then closes the form without writing anything, as Cancel does.
+
 ### System Commands
 
 The `terminal` page runs the selected command, or the command line typed in the filter box, in a terminal. Shift+Enter keeps the terminal open once the command ends, so its output stays on screen. With `-q` the command runs without a terminal.

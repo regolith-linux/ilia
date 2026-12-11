@@ -662,7 +662,7 @@ namespace Ilia {
      */
     public static AppMatch desktop_app_match(DesktopAppInfo app_info, AppField fields) {
         return new AppMatch(app_info.get_id() ?? "", app_info.get_name(), app_info.get_generic_name(),
-                            string.joinv(" ", app_info.get_keywords()), app_info.get_description(), fields);
+                            string.joinv(" ", desktop_app_keywords(app_info)), app_info.get_description(), fields);
     }
 
     /**
@@ -874,6 +874,34 @@ namespace Ilia {
     }
 
     /**
+     * The keywords of a desktop entry, for the current locale
+     *
+     * GLib reads an item holding an escaped ";" (\;) differently by version: older ones
+     * split it in two, newer ones drop the whole list. Such a list is read here as a
+     * plain string list of the key GLib would pick, which splits on unescaped ";" only.
+     */
+    public static string[] desktop_app_keywords(DesktopAppInfo app_info) {
+        // The first Keywords[xx] for the message languages, as GKeyFile picks it
+        string key = "Keywords";
+        foreach (unowned string language in Intl.get_language_names_with_category("LC_MESSAGES")) {
+            var localized_key = "Keywords[%s]".printf(language);
+            if (app_info.has_key(localized_key)) {
+                key = localized_key;
+                break;
+            }
+        }
+
+        if (app_info.has_key(key)) {
+            string[] keywords = app_info.get_string_list(key);
+            foreach (unowned string keyword in keywords) {
+                if (keyword.contains(";"))
+                    return keywords;
+            }
+        }
+        return app_info.get_keywords();
+    }
+
+    /**
      * The text the apps page searches besides the app name: the generic name, the
      * keywords and the comment, as the desktop file gives them for the current locale
      *
@@ -886,7 +914,7 @@ namespace Ilia {
         if (generic_name != null)
             parts += generic_name;
 
-        foreach (unowned string keyword in app_info.get_keywords())
+        foreach (unowned string keyword in desktop_app_keywords(app_info))
             parts += keyword;
 
         unowned string ? comment = app_info.get_description();

@@ -17,6 +17,9 @@ Ilia provides pages to view and select from the following types of things:
 - Text List (`textlist`)
 - File Search (`tracker`)
 - Open Windows (`windows`)
+- Wi-Fi Networks (`wifi`)
+- Bluetooth Devices (`bluetooth`)
+- Power Profiles (`power`)
 
 ## Usage
 
@@ -71,6 +74,20 @@ The `textlist` page supports two additional parameters for more customization:
         -l: page label
         -i: page icon
 ```
+
+### Wi-Fi, Bluetooth and Power
+
+The `wifi`, `bluetooth` and `power` pages are quick panels for the system services behind them, reached on the system bus. Each is shown on its own with `-p` (it is not one of the pages `-a` shows). As on the other pages, the list holds only the rows and the help page (Alt+h) says what the keys do. Each row has an icon, a name and, under it, labelled values such as `Signal 72% · WPA2 · Saved` or `Headphones · Disconnected · Battery 80%`; the connected network or device has a check mark. The window opens at once and the rows fill in as the service answers; they follow changes while the page is open.
+
+Enter acts on the highlighted row, and the row shows how it goes, without closing ilia: a busy mark and what is being done (`Connecting…`), then the new state (the check mark or the radio button moves), or a warning icon and the reason it failed (`Wrong password`, `Device not reachable`, `Not allowed`). The reason is also printed on standard error as `ilia: <row>: <reason>`. One action runs at a time.
+
+Choosing a row never closes ilia on these pages, whether the action succeeds or fails. ilia closes as on the other pages: Escape on the list (on the Wi-Fi password page Escape goes back to the list first), Super, a window manager binding, or the keyboard focus moving to another window. If ilia cannot register as NetworkManager's secret agent (it says so on standard error), NetworkManager asks the system's agent instead, and that prompt taking the focus closes ilia.
+
+- `wifi` (NetworkManager) lists the networks the Wi-Fi devices see, connected ones first, then by signal strength. Enter disconnects a connected network, activates a saved one, and joins an open one. For a WPA/WPA3 personal network a password page replaces the list: a back button to the networks and the network's name above it mark it as a step of its own, and the filter entry is hidden (it keeps its text). The page is used from the keyboard alone: Tab, Shift+Tab and the up and down arrows move between the password field, "Show password", Connect and the back button; Enter connects from the field and presses the focused control elsewhere; Escape goes back to the list. While the page is open ilia is also NetworkManager's secret agent, which NetworkManager asks first for the connections ilia starts: when a saved password is missing or refused, NetworkManager's request for it shows the same password page ("The saved password was not accepted"), in place of the system's password prompt. Joining is followed until NetworkManager reports the connection up or failed; a wrong password brings the password page back with the error, and a connection created for it is deleted. Escape on the password page goes back to the list and cancels the join. Enterprise (802.1X) networks are listed but joined from the system settings.
+- `bluetooth` (BlueZ) lists set-up (paired or trusted), connected and named devices, with their kind and battery level when known, in GNOME Settings' order and with the state it shows: `Connected`, `Disconnected` (set up, not connected now) or `Not Set Up`. Enter disconnects a connected device, connects a set-up one, and pairs, trusts and connects any other. Discovery runs while the page is open, on the adapters that were not already discovering.
+- `power` (power-profiles-daemon, at `org.freedesktop.UPower.PowerProfiles` or the older `net.hadess.PowerProfiles`) lists the profiles with what each does and a radio button on the active one, in the order GNOME shows them: Performance, Balanced, Power Saver (power-profiles-daemon lists them the other way round). There is no filter entry on this page. Enter makes the highlighted profile active.
+
+When a service is missing the page says so in a single row. When the Wi-Fi radio or every Bluetooth adapter is off, the single row is "Turn Wi-Fi on" or "Turn Bluetooth on", and Enter does that.
 
 ## Configuration
 

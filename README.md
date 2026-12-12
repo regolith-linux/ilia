@@ -17,6 +17,7 @@ Ilia provides pages to view and select from the following types of things:
 - Text List (`textlist`)
 - File Search (`tracker`)
 - Open Windows (`windows`)
+- Calculator (`calculator`)
 
 ## Usage
 
@@ -58,6 +59,13 @@ Commands, and apps whose desktop file sets `Terminal=true`, use the first termin
 3. [xdg-terminal-exec](https://github.com/Vladimir-csp/xdg-terminal-exec), when it has a terminal configured;
 4. `x-terminal-emulator` (Debian and Ubuntu);
 5. the terminal GLib picks, outside a systemd scope (Shift+Enter then cannot keep it open).
+
+### Calculator
+
+The `calculator` page evaluates the expression in the filter box as you type and shows its value below it.
+Expressions use numbers (`1.5`, `1,5` or `1e15`), the operators `+ - * / ^` and `!` (factorial), brackets, the functions `sqrt`, `sin`, `cos`, `tan`, `ln`, `exp` and `abs` (angles in radians), and the constants `pi` and `e`.
+Enter prints the value and puts it on the clipboard.
+Unless a clipboard manager takes the value over, Ilia keeps running in the background to serve it until something else is copied; a script or terminal that waits for `ilia` to exit waits until then too.
 
 ### Text List
 
@@ -104,6 +112,11 @@ Delete removes the highlighted notification, Shift+Delete every notification on 
 This page uses the comment format specified by [Remontoire](https://github.com/regolith-linux/remontoire) and reads the i3 config via it's local socket.
 
 Enter or a click runs the row's binding in the window manager. A row with several keys, such as `<> k j h l`, runs the binding whose key is typed in the filter: `relative j` runs the `j` binding. Keys are typed as the page shows them, in any letter case. When the keys differ only in their modifiers, type those too: `shift enter`. With no key typed, the row's first binding runs.
+
+### Calculator
+
+This page works out values with [libqalculate](https://github.com/Qalculate/libqalculate), in a helper program (`ilia-calculator`, installed in `libexecdir/ilia`).
+Ilia is built without the page when libqalculate is not found; build with `-Dcalculator=enabled` to require it, or `-Dcalculator=disabled` to leave the page out.
 
 ## Build
 

@@ -132,6 +132,8 @@ namespace Ilia {
 
         private int icon_size;
 
+        private bool sort_ascending;
+
         private Gtk.TreePath path;
 
         public string get_name() {
@@ -167,6 +169,7 @@ namespace Ilia {
             this.session_controller = sessionController;
             this.icon_size = settings.get_int("icon-size");
             this.post_launch_sleep = settings.get_int("post-launch-sleep");
+            this.sort_ascending = settings.get_string("notification-sort-order") == "asc";
             this.path = new Gtk.TreePath.first();
 
             model = new Gtk.ListStore(ITEM_VIEW_COLUMNS, typeof (Gdk.Pixbuf), typeof (string), typeof (string), typeof (int64), typeof (DesktopAppInfo), typeof (bool), typeof (NotificationDesc), typeof (string));
@@ -307,7 +310,7 @@ namespace Ilia {
         }
 
         private void show_notifications(NotificationList notifications) {
-            notifications.notifications.sort(compare_notifications_newest_first);
+            notifications.notifications.sort_with_data((a, b) => compare_notifications(a, b, sort_ascending));
             var icon_theme = Gtk.IconTheme.get_default();
 
             // What to highlight again once the rows are rebuilt, and where; see restore_highlight()

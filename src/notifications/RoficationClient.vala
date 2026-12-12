@@ -100,18 +100,23 @@ namespace Ilia {
     }
 
     /**
-     * Order notifications newest first
+     * Order notifications by timestamp, then by id in the same direction.
      *
      * The daemon lists notifications in the order they were first added; a notification
-     * that is replaced keeps its id and its place but gets a new timestamp. So order by
-     * timestamp, newest first, then by id, highest first. Notifications without a
-     * timestamp come after those with one.
+     * that is replaced keeps its id and its place but gets a new timestamp.
+     * Notifications without a timestamp come after those with one in either order.
      */
-    public static int compare_notifications_newest_first(NotificationDesc a, NotificationDesc b) {
-        if (a.timestamp != b.timestamp)
-            return a.timestamp > b.timestamp ? -1 : 1;
+    public static int compare_notifications(NotificationDesc a, NotificationDesc b, bool ascending) {
+        int earlier_first = ascending ? -1 : 1;
+        if (a.timestamp != b.timestamp) {
+            if (a.timestamp == 0)
+                return 1;
+            if (b.timestamp == 0)
+                return -1;
+            return a.timestamp < b.timestamp ? earlier_first : -earlier_first;
+        }
         if (a.id != b.id)
-            return a.id > b.id ? -1 : 1;
+            return a.id < b.id ? earlier_first : -earlier_first;
         return 0;
     }
 

@@ -685,6 +685,11 @@ public void test_append_launch_history() {
 
     // A stored history longer than the limit is cut to the newest launches (before, it kept its length)
     assert (string.joinv(",", Ilia.append_launch_history({ "a", "b", "c", "d" }, "e", 2)) == "d,e");
+    assert (string.joinv(",", Ilia.append_launch_history({ "a", "b", "c", "d", "e" }, "f", 3)) == "d,e,f");
+
+    // As GSettings stores it: a NULL-terminated list
+    var newest = Ilia.append_launch_history({ "a", "b", "c" }, "d", 2);
+    assert (newest.length == 2 && strv_length(newest) == 2);
 }
 
 Ilia.AppMatch ranked_action(string app_id, string app_name, string action_id, string action_name, string ? generic,

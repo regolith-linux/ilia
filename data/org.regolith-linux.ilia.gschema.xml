@@ -68,5 +68,12 @@
         Sort notifications by timestamp: "asc" shows oldest first and "desc" shows newest first. Notifications without a timestamp appear last in either order.
       </description>
     </key>
+    <key name="show-help" type="b">
+      <default>true</default>
+      <summary>Show the help page</summary>
+      <description>
+        If false, ilia has no help page, and when it shows a single page it draws no tab row. The --no-help option leaves the help page out whatever this key says.
+      </description>
+    </key>
 	</schema>
 </schemalist>

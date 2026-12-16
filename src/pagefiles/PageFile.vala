@@ -62,7 +62,7 @@ namespace Ilia {
         private string[] not_show_in = {};
 
         // The names of the built-in pages, which a file cannot use
-        public const string[] BUILTIN_PAGES = { "apps", "terminal", "notifications", "keybindings", "textlist", "windows", "tracker" };
+        public const string[] BUILTIN_PAGES = { "apps", "terminal", "notifications", "keybindings", "textlist", "windows", "tracker", "calculator" };
 
         /**
          * True for the names of the built-in pages, in any letter case

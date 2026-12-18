@@ -26,7 +26,10 @@ unit_test_files = [
     'WmBindings',
     'HelpPage',
     'KeyListenerGuard',
-    'PageFile'
+    'PageFile',
+    'NewDesktopEntry',
+    'AddAppHelpers',
+    'IconSearch'
 ]
 
 foreach name : unit_test_files

@@ -72,8 +72,8 @@ namespace Ilia {
                 if (app_info == null || app_info.get_is_hidden() || !app_info.should_show())
                     continue;
 
-                var match = new AppMatch(desktop_id, app_info.get_name(), app_info.get_generic_name(),
-                                         string.joinv(" ", app_info.get_keywords()), app_info.get_description(), match_fields);
+                // Keywords read as on the apps page (see desktop_app_keywords())
+                var match = desktop_app_match(app_info, match_fields);
                 Gtk.TreeIter iter;
                 model.append(out iter);
                 model.set(

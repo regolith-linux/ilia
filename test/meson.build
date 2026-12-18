@@ -27,7 +27,8 @@ unit_test_files = [
     'HelpPage',
     'KeyListenerGuard',
     'PageFile',
-    'InputGrab'
+    'InputGrab',
+    'QuickPanels'
 ]
 
 foreach name : unit_test_files

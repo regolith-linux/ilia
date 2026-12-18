@@ -69,5 +69,29 @@ namespace Ilia {
          * Called after initialize completes. Used for final UI state setup post model load.
          */
         public abstract void show();
+
+        /**
+         * Called on Escape. Page returns true if it handled the key, and the dialog stays open; false to exit.
+         */
+        public virtual bool cancel() {
+            return false;
+        }
+
+        /**
+         * Whether the page is narrowed by the filter text. A page that returns false shows no
+         * filter entry.
+         */
+        public virtual bool has_filter() {
+            return true;
+        }
+
+        /**
+         * Called first for every key press, before ilia's own keys. A page that shows its own
+         * text input (such as a password field) returns true for the keys it took. Escape,
+         * Super and keys pressed with Super are never passed here.
+         */
+        public virtual bool take_key(Gdk.EventKey event_key) {
+            return false;
+        }
     }
 }

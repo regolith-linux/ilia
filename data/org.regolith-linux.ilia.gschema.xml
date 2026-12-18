@@ -75,5 +75,12 @@
         If false, ilia has no help page, and when it shows a single page it draws no tab row. The --no-help option leaves the help page out whatever this key says.
       </description>
     </key>
+    <key name="favorite-apps" type="as">
+      <default>[]</default>
+      <summary>Applications listed first</summary>
+      <description>
+        Desktop file ids of the favourite applications, which the applications page lists first, in alphabetical order: first when nothing is typed, and first within each group of matches otherwise. The order of the ids does not count. Ids of applications that are not shown are kept. Ctrl+f on the applications page adds the highlighted application, or removes it when it is listed.
+      </description>
+    </key>
 	</schema>
 </schemalist>

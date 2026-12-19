@@ -39,6 +39,7 @@ ilia_sources += files([
     'atk-util-class.vapi',
     'xresource.vapi',
     'IconLoader.vala',
+    'InputGrab.vala',
     'InputSourceSwitcher.vala',
     'Util.vala',
     'WmKeys.vala',

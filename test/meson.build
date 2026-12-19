@@ -27,6 +27,7 @@ unit_test_files = [
     'HelpPage',
     'KeyListenerGuard',
     'PageFile',
+    'InputGrab',
     'QuickPanels'
 ]
 

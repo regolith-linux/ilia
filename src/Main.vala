@@ -30,8 +30,9 @@ public static int main(string[] args) {
 
     status = run_ui(args, -1);
 
-    // The window has closed: leave a background copy for the next call, unless the session has one
-    if (Ilia.is_resident_page(arg_map) && Ilia.resident_mode_enabled())
+    // The window has closed: with the setting on, leave a background copy for the next call,
+    // unless the session has one. With it off, as by default, nothing stays running
+    if (Ilia.leaves_resident(arg_map))
         Ilia.start_resident_in_background(args[0], environ);
     return status;
 }

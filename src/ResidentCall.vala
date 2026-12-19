@@ -2,7 +2,10 @@ namespace Ilia {
     /*
      * The background copy (resident mode)
      *
-     * With the resident-mode setting on, a launcher process stays in the background after
+     * The resident-mode setting is off by default: the background copy keeps memory for
+     * as long as the session runs, which users choose to spend for a faster window.
+     *
+     * With the setting on, a launcher process stays in the background after
      * its window closes, and later calls in the same session hand their request to it
      * instead of starting GTK, reading the desktop files and building the window from
      * scratch. Each call still runs as its own process: it passes its arguments,
@@ -64,6 +67,14 @@ namespace Ilia {
         if (schema == null || !schema.has_key("resident-mode"))
             return false;
         return new GLib.Settings.full(schema, null, null).get_boolean("resident-mode");
+    }
+
+    /**
+     * True if a call, once its own window has closed, leaves a background copy for the next
+     * calls: only for the pages it answers, and only while the setting is on
+     */
+    public static bool leaves_resident(HashTable<string, string ?> arg_map) {
+        return is_resident_page(arg_map) && resident_mode_enabled();
     }
 
     /**

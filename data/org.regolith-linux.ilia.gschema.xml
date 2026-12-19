@@ -83,10 +83,10 @@
       </description>
     </key>
     <key name="resident-mode" type="b">
-      <default>true</default>
+      <default>false</default>
       <summary>Keep the launcher ready between uses</summary>
       <description>
-        If true, one launcher process stays in the background, without a window, after its window closes, and later calls in the same session are answered by it, so that the window appears at once. If false, every call starts the launcher from scratch and nothing is left running once the window closes.
+        If true, one launcher process stays in the background, without a window, after its window closes, and later calls in the same session are answered by it, so that the window appears at once, at the cost of the memory that process keeps. If false (the default), every call starts the launcher from scratch and nothing is left running once the window closes.
       </description>
     </key>
 	</schema>

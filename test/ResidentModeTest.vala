@@ -175,9 +175,70 @@ public void test_release_kept_reference() {
     assert (freed);
 }
 
+// The settings schema of the source tree, compiled for these tests; settings are kept in memory
+string ? test_schema_dir = null;
+const string SCHEMA_FILE = "org.regolith-linux.ilia.gschema.xml";
+
+// Before anything reads settings: the default schema source and backend are set up once
+void use_source_schema() {
+    string ? data = Environment.get_variable("ILIA_TEST_DATA");
+    if (data == null)
+        return;
+    try {
+        string contents;
+        FileUtils.get_contents(Path.build_filename(data, "..", "..", "data", SCHEMA_FILE), out contents);
+        string dir = DirUtils.make_tmp("ilia-schema-test-XXXXXX");
+        FileUtils.set_contents(Path.build_filename(dir, SCHEMA_FILE), contents);
+        int status;
+        Process.spawn_sync(null, { "glib-compile-schemas", "--strict", dir }, null, SpawnFlags.SEARCH_PATH,
+                           null, null, null, out status);
+        if (!Process.if_exited(status) || Process.exit_status(status) != 0)
+            return;
+        Environment.set_variable("GSETTINGS_SCHEMA_DIR", dir, true);
+        Environment.set_variable("GSETTINGS_BACKEND", "memory", true);
+        test_schema_dir = dir;
+    } catch (GLib.Error e) {
+        Test.message("cannot compile the settings schema: %s", e.message);
+    }
+}
+
+// Resident mode is off until the user switches it on: with the default settings a call leaves
+// nothing running once its window closes, as before resident mode existed
+public void test_resident_mode_off_by_default() {
+    assert (test_schema_dir != null);
+    try {
+        var source = new SettingsSchemaSource.from_directory(test_schema_dir, null, true);
+        var schema = source.lookup("org.regolith-linux.ilia", false);
+        assert (schema != null && schema.has_key("resident-mode"));
+        assert (!schema.get_key("resident-mode").get_default_value().get_boolean());
+    } catch (GLib.Error e) {
+        error("%s", e.message);
+    }
+
+    assert (!Ilia.resident_mode_enabled());
+    assert (!Ilia.leaves_resident(args_of({ "ilia" })));
+    assert (!Ilia.leaves_resident(args_of({ "ilia", "-p", "terminal" })));
+    assert (!Ilia.leaves_resident(args_of({ "ilia", "-p", "windows" })));
+
+    // Switched on, the pages the background copy answers leave one; the others still do not
+    var settings = new GLib.Settings("org.regolith-linux.ilia");
+    settings.set_boolean("resident-mode", true);
+    assert (Ilia.resident_mode_enabled());
+    assert (Ilia.leaves_resident(args_of({ "ilia" })));
+    assert (Ilia.leaves_resident(args_of({ "ilia", "-p", "terminal" })));
+    assert (!Ilia.leaves_resident(args_of({ "ilia", "-p", "textlist" })));
+
+    // Back to the default: off again
+    settings.reset("resident-mode");
+    assert (!Ilia.resident_mode_enabled());
+    assert (!Ilia.leaves_resident(args_of({ "ilia" })));
+}
+
 public static int main(string[] args) {
+    use_source_schema();
     Test.init(ref args);
 
+    Test.add_func("/test_resident_mode_off_by_default", test_resident_mode_off_by_default);
     Test.add_func("/test_session_identity", test_session_identity);
     Test.add_func("/test_same_surroundings", test_same_surroundings);
     Test.add_func("/test_resident_pages", test_resident_pages);
@@ -189,5 +250,12 @@ public static int main(string[] args) {
     else
         Test.message("no display: /test_release_kept_reference skipped");
 
-    return Test.run();
+    int result = Test.run();
+
+    if (test_schema_dir != null) {
+        FileUtils.unlink(Path.build_filename(test_schema_dir, SCHEMA_FILE));
+        FileUtils.unlink(Path.build_filename(test_schema_dir, "gschemas.compiled"));
+        DirUtils.remove(test_schema_dir);
+    }
+    return result;
 }

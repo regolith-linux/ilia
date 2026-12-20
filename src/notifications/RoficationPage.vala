@@ -558,10 +558,12 @@ namespace Ilia {
             if (handle_emacs_vim_nav(item_view, path, event))
                 return true;
 
-            if ((event.state & Gdk.ModifierType.MOD1_MASK) != 0 &&
-                event.keyval >= (uint) '1' && event.keyval <= (uint) '9' &&
-                invoke_selected_action((int) event.keyval - (int) '1'))
-                return true;
+            if ((event.state & Gdk.ModifierType.MOD1_MASK) != 0) {
+                uint digit = shortcut_key(event);
+                if (digit >= (uint) '1' && digit <= (uint) '9' &&
+                    invoke_selected_action((int) digit - (int) '1'))
+                    return true;
+            }
 
             if (event.keyval == 65535) {
                 if ((event.state & Gdk.ModifierType.CONTROL_MASK) != 0)

@@ -161,22 +161,23 @@ namespace Ilia {
                 string[] ? terminal = needs_terminal(app_info) ? get_terminal_argv() : null;
                 if (needs_terminal(app_info) && terminal == null) {
                     // GLib picks a terminal it knows, and runs the entry outside a scope
-                    AppLaunchContext ? context = null;
+                    AppLaunchContext ? context = CallerEnvironment.create_launch_context();
                     if (environment != null) {
-                        context = new AppLaunchContext();
+                        if (context == null)
+                            context = new AppLaunchContext();
                         for (int i = 0; i + 1 < environment.length; i += 2)
                             if (is_environment_name(environment[i]))
                                 context.setenv(environment[i], environment[i + 1]);
                     }
                     launched = app_info.launch(null, context);
                 } else {
-                    string[] ? envp = null;
+                    string[] ? envp = CallerEnvironment.get_environ();
                     if (environment != null)
-                        envp = environ_with_variables(Environ.get(), environment);
+                        envp = environ_with_variables(envp ?? Environ.get(), environment);
                     Pid pid;
                     Process.spawn_async(get_desktop_working_directory(app_info),
                                         get_desktop_launch_argv(app_info, app_info.get_commandline() ?? "", terminal),
-                                        envp, SpawnFlags.SEARCH_PATH, null, out pid);
+                                        envp, CallerEnvironment.search_path_flags(), null, out pid);
                 }
 
                 if (launched)
@@ -249,7 +250,7 @@ namespace Ilia {
             string[] ? terminal = needs_terminal(app_info) ? get_terminal_argv() : null;
             if (needs_terminal(app_info) && terminal == null) {
                 // GLib picks a terminal it knows, and runs the action outside a scope, as for the app
-                app_info.launch_action(action.id, new AppLaunchContext());
+                app_info.launch_action(action.id, CallerEnvironment.create_launch_context() ?? new AppLaunchContext());
                 record_launch(settings, launch_history_key(app_info.get_id(), action.id));
                 session_controller.quit();
                 return;
@@ -258,7 +259,7 @@ namespace Ilia {
             try {
                 Process.spawn_async(get_desktop_working_directory(app_info),
                                     get_desktop_launch_argv(app_info, action.exec, terminal),
-                                    null, SpawnFlags.SEARCH_PATH, null, null);
+                                    CallerEnvironment.get_environ(), CallerEnvironment.search_path_flags(), null, null);
                 record_launch(settings, launch_history_key(app_info.get_id(), action.id));
             } catch (GLib.Error e) {
                 stderr.printf("Failed to launch %s: %s\n", action.name, e.message);

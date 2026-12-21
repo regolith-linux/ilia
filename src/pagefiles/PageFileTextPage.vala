@@ -386,7 +386,8 @@ namespace Ilia {
             } else {
                 string[] argv = get_scope_argv(file.id, PageFile.expand_exec(file.exec_argv, value));
                 try {
-                    Process.spawn_async(null, argv, null, SpawnFlags.SEARCH_PATH, null, null);
+                    Process.spawn_async(null, argv, CallerEnvironment.get_environ(),
+                                        CallerEnvironment.search_path_flags(), null, null);
                 } catch (SpawnError e) {
                     stderr.printf("ilia: page file '%s': cannot run Exec: %s\n", file.path, e.message);
                 }

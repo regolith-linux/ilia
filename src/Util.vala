@@ -1,4 +1,80 @@
 namespace Ilia {
+    // The most groups (layouts) an XKB keymap can have
+    private const int MAX_KEYBOARD_GROUPS = 4;
+
+    /**
+     * The letter or digit a key press stands for in ilia's Control and Alt shortcuts
+     *
+     * The letter is the one the key types in the layout in force, whatever Shift and Caps Lock
+     * do. Where that layout types a letter of another script, it is the Latin letter of the
+     * first configured layout that has one on the key. The digit is one the key carries on any
+     * Shift level of the layout in force, else of the first configured layout that carries one.
+     * The keymap is read on every press, so a layout switch counts at once.
+     *
+     * @return The lower case letter or the digit, or 0 when the key stands for neither
+     */
+    public static uint shortcut_key(Gdk.EventKey key) {
+        var display = Gdk.Display.get_default();
+        if (display == null)
+            return 0;
+        var keymap = Gdk.Keymap.get_for_display(display);
+        uint keycode = key.hardware_keycode;
+        int group;
+
+        uint typed = symbol_of_key(keymap, keycode, 0, key.group, out group);
+        uint letter = latin_letter(typed);
+        uint digit = digit_of_key(keymap, keycode, key.group);
+        if (letter != 0 || digit != 0)
+            return shortcut_with_digit(letter, digit);
+
+        unichar character = Gdk.keyval_to_unicode(typed);
+        bool other_script = character.isalpha();
+        uint first_letter = 0, first_digit = 0;
+        for (int i = 0; i < MAX_KEYBOARD_GROUPS; i++) {
+            uint symbol = symbol_of_key(keymap, keycode, 0, i, out group);
+            if (group != i)
+                break; // The key has no more groups: XKB wrapped the group around
+            if (first_letter == 0 && other_script)
+                first_letter = latin_letter(symbol);
+            if (first_digit == 0)
+                first_digit = digit_of_key(keymap, keycode, i);
+        }
+        return shortcut_with_digit(first_letter, first_digit);
+    }
+
+    // The existing letter bindings are ASCII. If an accented letter also
+    // carries a digit, keep the digit shortcut available (as on AZERTY).
+    private static uint shortcut_with_digit(uint letter, uint digit) {
+        return digit == 0 || (letter >= 'a' && letter <= 'z') ? letter : digit;
+    }
+
+    // The symbol of a key in a group with the given modifiers, or 0 when it has none
+    private static uint symbol_of_key(Gdk.Keymap keymap, uint keycode, Gdk.ModifierType state, int group, out int effective_group) {
+        uint keyval;
+        int level;
+        Gdk.ModifierType consumed;
+        if (!keymap.translate_keyboard_state(keycode, state, group, out keyval, out effective_group, out level, out consumed))
+            return 0;
+        return keyval;
+    }
+
+    // The digit a key carries in a group without or with Shift, or 0
+    private static uint digit_of_key(Gdk.Keymap keymap, uint keycode, int group) {
+        int effective_group;
+        uint symbol = symbol_of_key(keymap, keycode, 0, group, out effective_group);
+        if (symbol < '0' || symbol > '9')
+            symbol = symbol_of_key(keymap, keycode, Gdk.ModifierType.SHIFT_MASK, group, out effective_group);
+        return symbol >= '0' && symbol <= '9' ? symbol : 0;
+    }
+
+    // The lower case of a Latin letter, or 0 for any other symbol
+    private static uint latin_letter(uint keyval) {
+        unichar character = Gdk.keyval_to_unicode(keyval);
+        if (!character.isalpha() || character.get_script() != GLib.UnicodeScript.LATIN)
+            return 0;
+        return Gdk.keyval_to_lower(keyval);
+    }
+
     /**
      * Implement prev/next item for emacs and vim bindings
      *
@@ -13,14 +89,15 @@ namespace Ilia {
                 move_path_to(path, model.get_path(iter));
 
             // The rows as they are listed: into the children of an expanded row and out of them again
-            if (key.keyval == 'p' || key.keyval == 'k') {
+            uint shortcut = shortcut_key(key);
+            if (shortcut == 'p' || shortcut == 'k') {
                 var previous = adjacent_row(item_view.get_model(), path, -1, item_view.is_row_expanded);
                 if (previous != null)
                     move_path_to(path, previous);
                 item_view.get_selection().select_path(path);
                 item_view.set_cursor(path, null, false);
                 return true;
-            } else if (key.keyval == 'n' || key.keyval == 'j') {
+            } else if (shortcut == 'n' || shortcut == 'j') {
                 var next = adjacent_row(item_view.get_model(), path, 1, item_view.is_row_expanded);
                 if (next == null)
                     return false;

@@ -181,7 +181,7 @@ namespace Ilia {
 
                 if ((key.state & Gdk.ModifierType.MOD1_MASK) == Gdk.ModifierType.MOD1_MASK) { // ALT
                     // Enable page nav keybindings in all page mode.
-                    int page = page_of_letter(key.keyval);
+                    int page = page_of_letter(shortcut_key(key));
                     if (page >= 0) {
                         notebook.set_current_page(page);
                         return true;
@@ -196,27 +196,28 @@ namespace Ilia {
                     }
                 } else if ((key.state & Gdk.ModifierType.CONTROL_MASK) == Gdk.ModifierType.CONTROL_MASK) {
                     // movement with vim commands and editing with Ctrl key
-                    if (key.keyval == 'h') { // Left - vim style
+                    uint shortcut = shortcut_key(key);
+                    if (shortcut == 'h') { // Left - vim style
                         int pos = entry.get_position();
                         if (pos > 0)
                             entry.set_position(pos - 1);
                         return true;
                     }
-                    if (key.keyval == 'l') { // Right - vim style
+                    if (shortcut == 'l') { // Right - vim style
                         int pos = entry.get_position();
                         if (pos < entry.text.char_count())
                             entry.set_position(pos + 1);
                         return true;
                     }
-                    if (key.keyval == 'j' || key.keyval == 'n') { // Down - vim/emacs style
+                    if (shortcut == 'j' || shortcut == 'n') { // Down - vim/emacs style
                         bool key_handled = dialog_pages[active_page].key_event(key);
                         return key_handled;
                     }
-                    if (key.keyval == 'k' || key.keyval == 'p') { // Up - vim/emacs style
+                    if (shortcut == 'k' || shortcut == 'p') { // Up - vim/emacs style
                         bool key_handled = dialog_pages[active_page].key_event(key);
                         return key_handled;
                     }
-                    if (key.keyval == '0') { // Beginning of line - vim style
+                    if (shortcut == '0') { // Beginning of line - vim style
                         entry.set_position(0);
                         return true;
                     }
@@ -224,27 +225,27 @@ namespace Ilia {
                         entry.set_position(-1);
                         return true;
                     }
-                    if (key.keyval == 'a') { // Select all - like Ctrl+A
+                    if (shortcut == 'a') { // Select all - like Ctrl+A
                         entry.select_region(0, -1);
                         return true;
                     }
-                    if (key.keyval == 'w') { // Forward one word - vim style
+                    if (shortcut == 'w') { // Forward one word - vim style
                         move_forward_word();
                         return true;
                     }
-                    if (key.keyval == 'b') { // Back one word - vim style
+                    if (shortcut == 'b') { // Back one word - vim style
                         move_backward_word();
                         return true;
                     }
-                    if (key.keyval == 'c') { // Copy - Ctrl+C
+                    if (shortcut == 'c') { // Copy - Ctrl+C
                         clipboard_copy();
                         return true;
                     }
-                    if (key.keyval == 'v') { // Paste - Ctrl+V
+                    if (shortcut == 'v') { // Paste - Ctrl+V
                         clipboard_paste();
                         return true;
                     }
-                    if (key.keyval == 'x') { // Cut - Ctrl+X
+                    if (shortcut == 'x') { // Cut - Ctrl+X
                         clipboard_cut();
                         return true;
                     }
@@ -370,10 +371,11 @@ namespace Ilia {
                 return true;
 
             if (control && !alt && !super) {
-                switch (key.keyval) {
+                if (key.keyval == Gdk.Key.dollar)
+                    return true;
+                switch (shortcut_key(key)) {
                     case 'h': case 'l': case 'j': case 'k': case 'n': case 'p': case '0':
                     case 'a': case 'w': case 'b': case 'c': case 'v': case 'x':
-                    case Gdk.Key.dollar:
                         return true;
                     default:
                         return false;
@@ -383,7 +385,7 @@ namespace Ilia {
             if (alt && !control && !super) {
                 if (key.keyval == KEY_CODE_PLUS || key.keyval == KEY_CODE_MINUS)
                     return true;
-                return page_of_letter(key.keyval) >= 0;
+                return page_of_letter(shortcut_key(key)) >= 0;
             }
 
             if (!control && !alt && !super) {
@@ -394,12 +396,11 @@ namespace Ilia {
             return false;
         }
 
-        // The page that Alt and the key selects, upper or lower case, or -1
-        private int page_of_letter(uint keyval) {
-            uint lower = Gdk.keyval_to_lower(keyval);
+        // The page that Alt and the letter selects (a shortcut key, in lower case), or -1
+        private int page_of_letter(uint letter) {
             for (int i = 0; i < total_pages; ++i) {
                 char page_key = dialog_pages[i].get_keybinding();
-                if (page_key != 0 && lower == page_key)
+                if (page_key != 0 && letter == page_key)
                     return i;
             }
             return -1;

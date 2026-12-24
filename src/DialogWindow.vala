@@ -51,6 +51,8 @@ namespace Ilia {
         private Gtk.Grid grid;
         // Controls access to keyboard and mouse
         protected Gdk.Seat seat;
+        // True while a page lets other windows have the keyboard and pointer
+        private bool input_shared = false;
 
         // The last page: describes the page shown before it; null when help is hidden
         private HelpPage ? help_page = null;
@@ -112,6 +114,9 @@ namespace Ilia {
                 // Removing the seat's last keyboard (one wtype run, a virtual or Bluetooth keyboard going away) also
                 // takes keyboard focus on Wayland, though it went nowhere; the next keyboard to appear focuses ilia again
                 if (is_wayland && !seat_has_keyboard())
+                    return false;
+                // A page waiting for an answer or a change stays: the change may ask for authorisation in its own window
+                if (page_keeps_open())
                     return false;
                 quit();
                 return false;
@@ -423,6 +428,14 @@ namespace Ilia {
             return default_seat != null && default_seat.get_slaves(Gdk.SeatCapabilities.KEYBOARD).length() > 0;
         }
 
+        private bool page_keeps_open() {
+            for (int i = 0; i < total_pages; ++i) {
+                if (dialog_pages[i] != null && dialog_pages[i].keeps_open())
+                    return true;
+            }
+            return false;
+        }
+
         public void set_seat(Gdk.Seat seat) {
             this.seat = seat;
         }
@@ -477,7 +490,7 @@ namespace Ilia {
         }
 
         // The built-in pages that -a shows; their tabs are ordered by name along with those of the page files
-        private const string[] ALL_PAGES_BUILTIN = { "apps", "terminal", "notifications", "keybindings", "windows", "tracker" };
+        private const string[] ALL_PAGES_BUILTIN = { "apps", "terminal", "notifications", "keybindings", "windows", "tracker", "features" };
 
         // The keybindings and windows pages need i3 or sway; the other built-in pages work under any window manager
         private bool is_builtin_page_shown(string page_id) {
@@ -509,6 +522,8 @@ namespace Ilia {
                     return new BluetoothPage();
                 case "power":
                     return new PowerPage();
+                case "features":
+                    return new FeaturesPage();
                 default:
                     return null;
             }
@@ -781,6 +796,26 @@ namespace Ilia {
                                              0, 0, null, null, window);
             window.unref();
             return true;
+        }
+
+        public void share_input(bool shared) {
+            if (shared == input_shared)
+                return;
+            input_shared = shared;
+
+            if (is_wayland) {
+                // An exclusive overlay keeps the keyboard from every other window
+                GtkLayerShell.set_keyboard_mode(this, shared ? GtkLayerShell.KeyboardMode.ON_DEMAND : GtkLayerShell.KeyboardMode.EXCLUSIVE);
+                return;
+            }
+
+            // No seat once ilia has let go of the inputs for good
+            if (seat == null)
+                return;
+            if (shared)
+                seat.ungrab();
+            else if (seat.grab(get_window(), Gdk.SeatCapabilities.KEYBOARD | Gdk.SeatCapabilities.POINTER, true, null, null, null) != Gdk.GrabStatus.SUCCESS)
+                stderr.printf("Unable to grab the keyboard and pointer again\n");
         }
     }
 }

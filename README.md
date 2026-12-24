@@ -20,6 +20,7 @@ Ilia provides pages to view and select from the following types of things:
 - Wi-Fi Networks (`wifi`)
 - Bluetooth Devices (`bluetooth`)
 - Power Profiles (`power`)
+- Optional Regolith Features (`features`)
 - Pages defined in files: favourite apps, fixed lines, or the lines a command prints (see [Pages from files](#pages-from-files))
 
 ## Usage
@@ -154,7 +155,7 @@ Ilia supports the following configuration via gsettings under the namespace `org
 - notification-sort-order: sort notifications by timestamp, `desc` for newest first (default) or `asc` for oldest first
 - show-help: whether ilia has a help page (on by default). When it is off, a single page is shown without a tab row. The `--no-help` option leaves the help page out whatever this key says
 - favorite-apps: desktop file ids of applications listed first on the Applications page, in alphabetical order, with their names in a slightly heavier font. Ctrl+f on the Applications page adds the highlighted application or removes it
-- resident-mode: keep one launcher process in the background after its window closes, so that the next call in the same session shows its window at once (off by default). Switching it on trades the memory that background process keeps for a faster window: `gsettings set org.regolith-linux.ilia resident-mode true`. The `textlist`, `tracker`, `wifi`, `bluetooth` and `power` pages always start on their own. The background process ends when the setting is switched off, when the window manager or the display server goes away, and at the first call after ilia is upgraded or started with another language, home or data directories. With the setting off, every call starts from scratch and nothing stays running
+- resident-mode: keep one launcher process in the background after its window closes, so that the next call in the same session shows its window at once (off by default). Switching it on trades the memory that background process keeps for a faster window: `gsettings set org.regolith-linux.ilia resident-mode true`. The `textlist`, `tracker`, `wifi`, `bluetooth`, `power` and `features` pages always start on their own. The background process ends when the setting is switched off, when the window manager or the display server goes away, and at the first call after ilia is upgraded or started with another language, home or data directories. With the setting off, every call starts from scratch and nothing stays running
 
 When text is typed on the Applications page, the best name matches come first: the name equal to the text, then names starting with it, names with a word starting with each typed word, names containing each word, then matches through the generic name, and then through keywords or the comment. Within each group, favourites come first, in alphabetical order, then more frequently launched applications. On every page, matching ignores case and accents: `cafe` finds `Café` and `strasse` finds `Straße`.
 
@@ -173,6 +174,10 @@ gsettings reset org.regolith-linux.ilia window-width
 This page communicates with the [Rofication](https://github.com/regolith-linux/regolith-rofication) daemon for managing desktop notifications.
 
 Delete removes the highlighted notification, Shift+Delete every notification on show, and Ctrl+Delete every notification of the highlighted notification's app, including those the filter hides.
+
+### Features
+
+This page lists Regolith's optional packages for the running session (looks, i3xrocks bar blocks, compositors and window manager extensions), marks the installed ones, and installs or removes the selected one through PackageKit. PackageKit first reports what the change would do: when other packages would be removed, the page asks for confirmation. When PackageKit asks for authorisation, ilia lets the authorisation window have the keyboard and stays open until the change ends. Escape cancels a running change where PackageKit allows it. Filtering on this page matches the typed text within package names and summaries, ignoring case.
 
 ### Keybindings
 

@@ -18,12 +18,14 @@ BuildRequires:  pkgconfig(gee-0.8)
 BuildRequires:  pkgconfig(glib-2.0)
 BuildRequires:  pkgconfig(gtk+-3.0)
 BuildRequires:  pkgconfig(jsonrpc-glib-1.0)
+BuildRequires:  pkgconfig(packagekit-glib2)
 BuildRequires:  pkgconfig(gtk-layer-shell-0)
 BuildRequires:  gobject-introspection-devel
 BuildRequires:  pkgconfig(xtst)
 BuildRequires:  vala
 
 Requires:       tinysparql
+Recommends:     PackageKit
 Suggests:       switcheroo-control
 
 %description
@@ -51,5 +53,5 @@ make -f fedora/Makefile check
 %dir /usr/share/ilia
 
 %changelog
-* Mon Dec 07 2026 Joseph Moon <joemoonmeta@meta.com> - 0.20.1-1
+* Thu Dec 24 2026 Joseph Moon <joemoonmeta@meta.com> - 0.20.1-1
 - Initial Fedora packaging generated from debian/ (Regolith Fedora POC)

@@ -29,7 +29,10 @@ unit_test_files = [
     'PageFile',
     'InputGrab',
     'QuickPanels',
-    'ResidentMode'
+    'ResidentMode',
+    'NewDesktopEntry',
+    'AddAppHelpers',
+    'IconSearch'
 ]
 
 foreach name : unit_test_files

@@ -28,6 +28,24 @@ char * default_css = """
             """;
 
 namespace Ilia {
+    // Lets a new instance ask which page the running one is showing
+    [DBus (name = "org.regolith.launcher.State")]
+    interface RunningState : GLib.Object {
+        public abstract string active_page() throws GLib.Error;
+    }
+
+    class RunningStateService : GLib.Object, RunningState {
+        private unowned Application app;
+
+        public RunningStateService(Application app) {
+            this.app = app;
+        }
+
+        public string active_page() {
+            return app.active_page();
+        }
+    }
+
     class Application : Gtk.Application {
         // On X11, how long ilia waits for the keyboard and the pointer, counted from its start
         // (in the background copy, from the call)
@@ -37,6 +55,9 @@ namespace Ilia {
         private Ilia.DialogWindow ? window = null;
         private DBusConnection ? session_bus = null;
         private DBusConnection ? system_bus = null;
+        private RunningStateService ? running_state = null;
+        // Decided in local_command_line, before the base call replaces the running instance, and read in activate
+        private bool toggle_close = false;
         // When ilia started, on the monotonic clock
         private int64 start_time;
         // Stops the wait for the keyboard and the pointer on X11
@@ -106,8 +127,42 @@ namespace Ilia {
                 Intl.setlocale(LocaleCategory.ALL, "");
                 DesktopAppPage.prefetch_apps();
             }
+            // Ask before the base call: it replaces the running instance that answers the query
+            if (resident_server == null)
+                toggle_close = requested_page(arg_map) == running_page();
             args[0] = null;
             return base.local_command_line(ref args, out exit_status);
+        }
+
+        // The page a call asks for, in the form DialogWindow.active_page_key uses
+        private static string requested_page(HashTable<string, string ?> arg_map) {
+            return (arg_map.get("-p") ?? "apps").down();
+        }
+
+        internal string active_page() {
+            return window != null ? window.active_page_key : "";
+        }
+
+        // Null when no instance owns the bus name or predates this interface, so the launch opens normally
+        private string? running_page() {
+            try {
+                var state = Bus.get_proxy_sync<RunningState>(BusType.SESSION, get_application_id(), "/org/regolith/launcher");
+                return state.active_page();
+            } catch (GLib.Error e) {
+                return null;
+            }
+        }
+
+        // The state object stays reachable for as long as this instance owns the application bus name
+        public override bool dbus_register(GLib.DBusConnection connection, string object_path) throws GLib.Error {
+            bool registered = base.dbus_register(connection, object_path);
+            try {
+                running_state = new RunningStateService(this);
+                connection.register_object<RunningState>(object_path, running_state);
+            } catch (GLib.Error e) {
+                stderr.printf("Cannot register the state interface: %s\n", e.message);
+            }
+            return registered;
         }
 
         protected override void activate() {
@@ -118,6 +173,9 @@ namespace Ilia {
                 start_resident();
                 return;
             }
+
+            if (toggle_close)
+                Process.exit(0);
 
             if (!initialize_style(arg_map))
                 Process.exit(1);
@@ -534,6 +592,18 @@ namespace Ilia {
                 // now out of date, ends
                 request.decline();
                 quit_resident(true);
+                return;
+            }
+
+            // Repeating the shortcut of the page already showing closes the window, as a
+            // fresh launcher process does through RunningState above
+            if (current_request != null && window != null
+                && requested_page(request.arg_map) == window.active_page_key) {
+                if (!request.accept())
+                    return;
+                int status = shown_status();
+                finish_request(status);
+                request.finish(status);
                 return;
             }
 

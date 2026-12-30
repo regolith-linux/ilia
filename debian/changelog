@@ -1,3 +1,61 @@
+ilia (0.21.0) jammy; urgency=medium
+
+  [ rego-port-bot ]
+  * fix(keybindings): read sway's included files the way sway does
+  * feat(apps): start apps on the discrete GPU, and on the other GPU with Shift
+  * fix(notifications): don't crash or quit on incomplete daemon replies
+  * feat(keybindings): run the binding whose key is typed, in a row with several
+  * docs: multiple GPUs are not limited to laptops
+  * fix(apps): set up GIO's VFS before the prefetch thread starts
+  * fix(launch): find a terminal where there is no x-terminal-emulator
+  * feat(apps): tell apart apps of the same name from different places
+  * feat(notifications): delete all notifications of an app with Ctrl+Delete
+  * fix(ipc): find i3's socket on the X root window without I3SOCK
+  * fix(windows): look a window's icon up by its desktop entry
+  * fix(apps): trim the launch history to its limit
+  * feat(apps): list and launch the actions of desktop entries
+  * fix(apps): rank the action a filter spells out first
+  * feat(apps): show which apps have actions, open them with the arrow keys
+  * feat(apps): show an action as its own name, under its app
+  * refactor(apps): launch desktop apps through a shared launcher
+  * feat(pages): add pages defined in key files, hide window manager pages elsewhere
+  * feat(pages): order the tabs of -a by name, page files among the built-in pages
+  * fix(pages): bound what an ItemsCommand can cost, and read odd output safely
+  * feat(help): add --no-help and a show-help key to leave out the help page
+  * feat(quickpanels): add Wi-Fi, Bluetooth and power profile pages
+  * fix(quickpanels): keep help text on the help page
+  * fix(quickpanels): show Bluetooth devices as GNOME Settings does
+  * fix(quickpanels): make the Wi-Fi password page keyboard navigable
+  * fix(quickpanels): list power profiles in GNOME's order
+  * fix(quickpanels): ask NetworkManager's Wi-Fi passwords in ilia
+  * feat(apps): pin favourite apps, and launch on a new workspace
+  * feat(apps): mark favourites with a heavier name, not a star column
+  * feat(apps): list favourites in alphabetical order
+  * fedora: build with Packit (PR checks, unstable on push, testing on release)
+  * fix(grab): wait for the keyboard and pointer before showing on X11
+  * feat(startup): keep one ilia ready in the background between calls
+  * fix(startup): free each window's GdkWindow on Wayland in the background copy
+  * feat(startup): leave resident mode off by default
+  * fix(keys): keep ilia's own shortcuts working under any keyboard layout
+
+  [ Joseph Moon ]
+  * fedora: add generated Makefile with DESTDIR-aware install targets
+  * fedora: add generated RPM spec and COPR build entry point
+
+  [ Carlos Fernandez ]
+  * fedora: regenerate packaging from debian/ at upstream main be5b77c
+  * fedora: regenerate packaging with the updated generator
+
+  [ Bishwa Saha ]
+  * feat(notifications): parse actions and add see/invoke commands
+  * feat(notifications): run actions with Alt 1-9 and show them as hints
+  * feat(application): close ilia when its page shortcut repeats
+
+  [ Per Natzschka ]
+  * feat(notifications): make sort order configurable
+
+ -- Regolith Linux <regolith.linux@gmail.com>  Wed, 30 Dec 2026 08:38:57 -0800
+
 ilia (0.20.1) jammy; urgency=medium
 
   [ rego-port-bot ]

@@ -106,6 +106,11 @@ namespace Ilia {
 
         // The widget to display list of available options
         private Gtk.TreeView item_view;
+        // The column of the body and shortcuts, and its cell. Fields, not locals: a handler on
+        // item_view that captured locals would hold the page in its closure data, and drop it
+        // while the tree view tears down its handlers, which GLib aborts on
+        private Gtk.TreeViewColumn detail_column;
+        private NotificationCellRenderer detail_renderer;
         // The window was closed while the page was still loading: in the background copy the
         // process goes on, so what arrives later is dropped
         private bool closed = false;
@@ -228,9 +233,9 @@ namespace Ilia {
             item_view.insert_column_with_attributes(-1, "Icon", new CellRendererPixbuf(), "pixbuf", ITEM_VIEW_COLUMN_ICON);
             item_view.insert_column_with_attributes(-1, "App", new CellRendererText(), "text", ITEM_VIEW_COLUMN_APP);
             // Body and shortcuts share one cell, so the shortcuts take no width from the text
-            var detail_renderer = new NotificationCellRenderer();
+            detail_renderer = new NotificationCellRenderer();
             detail_renderer.wrap_width = 300;
-            var detail_column = new Gtk.TreeViewColumn();
+            detail_column = new Gtk.TreeViewColumn();
             detail_column.pack_start(detail_renderer, true);
             detail_column.add_attribute(detail_renderer, "text", ITEM_VIEW_COLUMN_DETAIL);
             detail_column.add_attribute(detail_renderer, "hints", ITEM_VIEW_COLUMN_ACTIONS);

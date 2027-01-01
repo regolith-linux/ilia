@@ -509,7 +509,11 @@ namespace Ilia {
         }
 
         // The built-in pages that -a shows; their tabs are ordered by name along with those of the page files
+#if WITH_CALCULATOR
+        private const string[] ALL_PAGES_BUILTIN = { "apps", "terminal", "notifications", "keybindings", "windows", "tracker", "calculator" };
+#else
         private const string[] ALL_PAGES_BUILTIN = { "apps", "terminal", "notifications", "keybindings", "windows", "tracker" };
+#endif
 
         // The keybindings and windows pages need i3 or sway; the other built-in pages work under any window manager
         private bool is_builtin_page_shown(string page_id) {
@@ -541,6 +545,10 @@ namespace Ilia {
                     return new BluetoothPage();
                 case "power":
                     return new PowerPage();
+#if WITH_CALCULATOR
+                case "calculator":
+                    return new CalculatorPage();
+#endif
                 default:
                     return null;
             }

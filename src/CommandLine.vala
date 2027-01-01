@@ -25,6 +25,9 @@ namespace Ilia {
             stdout.printf("\t'wifi' - join or leave a wireless network\n");
             stdout.printf("\t'bluetooth' - connect or disconnect a Bluetooth device\n");
             stdout.printf("\t'power' - choose a power profile\n");
+#if WITH_CALCULATOR
+            stdout.printf("\t'calculator' - evaluate expressions as you type\n");
+#endif
             stdout.printf("\t'<name>' - a page defined in the file ilia/pages/<name>.page of an XDG configuration directory\n");
             Process.exit(0);
         }

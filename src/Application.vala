@@ -140,6 +140,12 @@ namespace Ilia {
         }
 
         internal string active_page() {
+#if WITH_CALCULATOR
+            // The dialog has gone, and this process only serves a value on the clipboard: a
+            // later launch opens its window whatever page it asks for
+            if (ClipboardHolder.is_holding() && (window == null || !window.visible))
+                return "";
+#endif
             return window != null ? window.active_page_key : "";
         }
 
@@ -200,6 +206,12 @@ namespace Ilia {
         // it ends without showing its window
         protected override bool name_lost() {
             input_wait.cancel();
+#if WITH_CALCULATOR
+            // A later launch has taken over. Keep running while a value is held on the clipboard:
+            // the dialog is gone, and the value would go with this process.
+            if (ClipboardHolder.is_holding())
+                return true;
+#endif
             return base.name_lost();
         }
 
